@@ -1,4 +1,74 @@
+import { closeActiveDropdown } from '../ui/dropdown.ts';
+import { syncSpotifyTypography } from '../ui/tokens.ts';
 import { el } from '../utils/dom.ts';
+
+const DRAWER_WIDTH_KEY = 'crate-drawer-width';
+const MIN_DRAWER_WIDTH = 380;
+const MAX_DRAWER_WIDTH = 760;
+
+/**
+ * Measure Spotify's top global bar and bottom Now Playing bar so the drawer docks cleanly below
+ * Windows/macOS window controls (`_ □ ×`) and above the player bar, matching Spotify's native
+ * right-hand Queue / Now Playing View panel.
+ */
+function syncDrawerViewportBounds(root: HTMLElement) {
+  if (typeof document === 'undefined' || !root?.style) return;
+  try {
+    let top = 0;
+    const navEl = document.querySelector<HTMLElement>(
+      '.Root__globalNav, [data-testid="global-nav-bar"], #global-nav-bar',
+    );
+    if (navEl && typeof navEl.getBoundingClientRect === 'function') {
+      const rect = navEl.getBoundingClientRect();
+      if (rect.height > 20 && rect.bottom > 0 && rect.bottom < 120) {
+        top = Math.round(rect.bottom);
+      }
+    }
+    if (top === 0) {
+      const topBar = document.querySelector<HTMLElement>(
+        '.Root__top-bar, .main-topBar-container, header[data-testid="topbar"]',
+      );
+      if (topBar && typeof topBar.getBoundingClientRect === 'function') {
+        const rect = topBar.getBoundingClientRect();
+        if (rect.height > 20 && rect.bottom > 0 && rect.bottom < 120) {
+          top = Math.round(rect.bottom);
+        }
+      }
+    }
+    let bottom = 0;
+    const footerEl = document.querySelector<HTMLElement>(
+      '[data-testid="now-playing-bar"], .Root__now-playing-bar, footer',
+    );
+    if (footerEl && typeof footerEl.getBoundingClientRect === 'function') {
+      const rect = footerEl.getBoundingClientRect();
+      if (rect.height > 40 && rect.height < 160) {
+        bottom = Math.round(rect.height);
+      }
+    }
+    root.style.setProperty('--crate-drawer-top', `${top}px`);
+    root.style.setProperty('--crate-drawer-bottom', `${bottom}px`);
+    root.classList?.toggle?.('crate-drawer--docked', top > 0 || bottom > 0);
+  } catch {
+    // Ignore in minimal DOM shims.
+  }
+}
+
+function readSavedDrawerWidth(): number | null {
+  try {
+    const raw = globalThis.localStorage?.getItem(DRAWER_WIDTH_KEY);
+    const num = Number(raw);
+    if (Number.isFinite(num) && num >= MIN_DRAWER_WIDTH && num <= MAX_DRAWER_WIDTH) {
+      return Math.round(num);
+    }
+  } catch {}
+  return null;
+}
+
+function saveDrawerWidth(width: number) {
+  try {
+    globalThis.localStorage?.setItem(DRAWER_WIDTH_KEY, String(Math.round(width)));
+  } catch {}
+}
 
 /**
  * On-demand slide-over drawer for Set Builder and Set Planner.
@@ -65,12 +135,20 @@ export function isDrawerOpen() {
 }
 
 export function closeDrawer() {
+  closeActiveDropdown();
   if (!active) return;
   const current = active;
   active = null;
 
   if (typeof document !== 'undefined') {
     document.removeEventListener('keydown', current.onKeyDown, true);
+  }
+  if (
+    typeof window !== 'undefined' &&
+    typeof window.removeEventListener === 'function' &&
+    current.onResize
+  ) {
+    window.removeEventListener('resize', current.onResize);
   }
 
   current.root.classList?.remove('crate-drawer--open');
@@ -117,6 +195,48 @@ export function openDrawer({
   root.setAttribute('aria-modal', 'false');
   root.tabIndex = -1;
 
+  syncSpotifyTypography();
+  const savedWidth = readSavedDrawerWidth();
+  if (savedWidth && root.style?.setProperty) {
+    root.style.setProperty('--crate-drawer-width', `${savedWidth}px`);
+  }
+
+  // Subtle left-edge drag handle so users can widen or narrow the drawer freely.
+  const resizer = el('div', 'crate-drawer__resizer');
+  resizer.setAttribute('role', 'separator');
+  resizer.setAttribute('aria-orientation', 'vertical');
+  resizer.setAttribute('aria-label', 'Resize panel');
+  resizer.addEventListener('pointerdown', (event: any) => {
+    if (event.button !== 0 || typeof window === 'undefined') return;
+    event.preventDefault();
+    const startX = event.clientX;
+    const startWidth =
+      typeof root.getBoundingClientRect === 'function'
+        ? root.getBoundingClientRect().width
+        : savedWidth || 480;
+    root.classList?.add('crate-drawer--resizing');
+
+    const onMove = (moveEvent: any) => {
+      const maxAllowed = Math.min(MAX_DRAWER_WIDTH, Math.round((window.innerWidth || 1280) * 0.82));
+      const next = Math.max(
+        MIN_DRAWER_WIDTH,
+        Math.min(maxAllowed, Math.round(startWidth + (startX - moveEvent.clientX))),
+      );
+      root.style?.setProperty?.('--crate-drawer-width', `${next}px`);
+    };
+    const onUp = () => {
+      root.classList?.remove('crate-drawer--resizing');
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      if (typeof root.getBoundingClientRect === 'function') {
+        const finalWidth = Math.round(root.getBoundingClientRect().width);
+        if (finalWidth >= MIN_DRAWER_WIDTH) saveDrawerWidth(finalWidth);
+      }
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  });
+
   const head = el('div', 'crate-drawer__head');
   const titleWrap = el('div', 'crate-drawer__heading');
   const titleNode = el('h2', 'crate-drawer__title', title);
@@ -147,8 +267,14 @@ export function openDrawer({
   appendContent(footNode, footer);
   footNode.hidden = footer == null;
 
-  root.append(head, bodyNode, footNode);
+  root.append(resizer, head, bodyNode, footNode);
   document.body.appendChild(root);
+  syncDrawerViewportBounds(root);
+
+  const onResize = () => syncDrawerViewportBounds(root);
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('resize', onResize, { passive: true });
+  }
 
   // Trigger layout when available so CSS slide-in transitions run smoothly on mount.
   void root.offsetWidth;
@@ -171,6 +297,7 @@ export function openDrawer({
     controller,
     onClose,
     onKeyDown,
+    onResize,
     previousFocus,
   };
 

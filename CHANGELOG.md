@@ -1,5 +1,15 @@
 # Changelog
 
+## v2.0.1
+
+### Set Builder & Drawer UX fixes
+
+- **Searchable dark dropdown (`Suggest from`):** Replaced the native `<select>` (which rendered unreadable white-on-white OS popups on Windows Chromium/CEF) with a custom `@floating-ui/dom` dark dropdown featuring instant playlist search, keyboard navigation, and active checkmark. Also added `color-scheme: dark` and explicit `<option>` colors across native selects.
+- **Track names on Artist, Search & Track pages:** Extracted title, artist, album, and duration directly from each row's React fiber (`getRowTrackMeta`) with resilient DOM fallbacks and automatic Spotify Web API batch resolution (`fetchTrackDetails`) so Set Builder never displays raw `spotify:track:` URIs.
+- **Docked, wider, resizable drawer:** Dynamically docks below Spotify's top global bar (clearing Windows `_ □ ×` caption buttons) and above the player bar, widens default layout to `480px` with a left-edge drag resize handle, combines Energy + Suggest From into one compact toolbar, and bounds Your Set trail height so Suggestions own the viewport.
+- **Seamless scroll-to-load & inline filter:** Replaced manual `Show X more` clicking with a 50-row initial window + automatic infinite scroll loading and an inline suggestion filter box.
+- **Spotify-native typography:** Synced Spotify's live `--encore-body-font-stack` / `--encore-title-font-stack` from `.encore-dark-theme` onto `:root` and upgraded track title/metadata font sizing.
+
 ## v2.0.0
 
 ### Performance & zero-jump layout stability

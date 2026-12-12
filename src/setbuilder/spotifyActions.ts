@@ -1,6 +1,7 @@
 import { trackDb } from '../data/trackCache.ts';
 import { tempoReadings } from '../music/theory.ts';
 import { downloadedFilesByTrack } from '../spotify/bridge.ts';
+import { getRowTrackMeta } from '../tracklist/rows.ts';
 import { ICON_PLAY } from '../ui/icons.ts';
 import { el } from '../utils/dom.ts';
 import { countLinked, exportCSV, exportM3U8, exportRekordboxXML } from './export.ts';
@@ -178,20 +179,14 @@ export function setlistText(order) {
   return order.map((track, index) => formatLine(index, track)).join('\n');
 }
 
-/** Title, artist and album for a track, from its row on the page or, failing that, the player. */
+/** Title, artist and album for a track, from its row on the page (fiber or DOM) or the player/queue. */
 export function readDomTrackDetails(uri) {
-  if (typeof document === 'undefined' || typeof document.querySelectorAll !== 'function') {
-    return null;
-  }
-  for (const row of document.querySelectorAll<HTMLElement>('[data-crate-uri]')) {
-    if (row?.dataset?.crateUri !== uri) continue;
-    const title = row.querySelector?.('a[href*="/track/"]')?.textContent?.trim() || '';
-    const artists = Array.from(row.querySelectorAll?.('a[href*="/artist/"]') ?? [])
-      .map((node) => node.textContent?.trim())
-      .filter(Boolean)
-      .join(', ');
-    const album = row.querySelector?.('a[href*="/album/"]')?.textContent?.trim() || '';
-    return { title, artist: artists, album };
+  if (typeof document !== 'undefined' && typeof document.querySelectorAll === 'function') {
+    for (const row of document.querySelectorAll<HTMLElement>('[data-crate-uri]')) {
+      if (row?.dataset?.crateUri !== uri) continue;
+      const meta = getRowTrackMeta(row);
+      if (meta && meta.title) return meta;
+    }
   }
   const playing = (globalThis as any).Spicetify?.Player?.data?.item;
   if (playing?.uri === uri && playing?.name) {
@@ -199,7 +194,27 @@ export function readDomTrackDetails(uri) {
       .map((a) => a?.name)
       .filter(Boolean)
       .join(', ');
-    return { title: playing.name, artist, album: playing.album?.name || '' };
+    return {
+      title: playing.name,
+      artist,
+      album: playing.album?.name || '',
+      duration_ms: playing.duration?.milliseconds ?? null,
+    };
+  }
+  const queued = (globalThis as any).Spicetify?.Queue?.nextTracks;
+  if (Array.isArray(queued)) {
+    for (const entry of queued) {
+      const item = entry?.contextTrack ?? entry;
+      if (item?.uri !== uri) continue;
+      const title = item?.metadata?.title || item?.name || '';
+      if (!title) continue;
+      return {
+        title,
+        artist: item?.metadata?.artist_name || '',
+        album: item?.metadata?.album_title || '',
+        duration_ms: Number(item?.metadata?.duration) || null,
+      };
+    }
   }
   return null;
 }

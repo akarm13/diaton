@@ -169,9 +169,10 @@
 .crate-select {
   cursor: pointer;
   padding-inline-end: var(--crate-s4);
+  color-scheme: dark;
 }
 .crate-select option {
-  background: var(--crate-surface);
+  background-color: var(--crate-surface);
   color: var(--crate-text);
 }
 

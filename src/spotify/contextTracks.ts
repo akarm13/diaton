@@ -8,7 +8,9 @@
  */
 
 import { getTrackInfoBatch } from './metadata.ts';
+import { parseTrackId } from './uri.ts';
 import { hasActiveNegativeMiss, onCacheCleared, trackDb } from '../data/trackCache.ts';
+import { getRowTrackMeta } from '../tracklist/rows.ts';
 
 const CHUNK = 100;
 const PAGE_SIZE = 200;
@@ -210,6 +212,75 @@ async function fromClient(pathname, { signal }: any = {}) {
   return [];
 }
 
+function looksLikeRawUri(value: unknown): boolean {
+  return typeof value !== 'string' || !value.trim() || value.trim().startsWith('spotify:track:');
+}
+
+/**
+ * Fetch human-readable title/artist/album/duration for tracks whose DOM rows lacked metadata
+ * (e.g., Artist Popular Tracks or virtualized views without `<a href="/track/...">` links).
+ */
+export async function fetchTrackDetails(uris: string[], { signal }: any = {}) {
+  const result = new Map<
+    string,
+    { title: string; artist: string; album: string; duration_ms: number | null }
+  >();
+  const ids: string[] = [];
+  const uriById = new Map<string, string>();
+  for (const uri of uris || []) {
+    const id = parseTrackId(uri);
+    if (!id || uriById.has(id)) continue;
+    uriById.set(id, uri);
+    ids.push(id);
+  }
+  if (ids.length === 0) return result;
+
+  // Check the currently playing item first (zero network calls).
+  const playing = (globalThis as any).Spicetify?.Player?.data?.item;
+  if (playing?.uri && playing?.name) {
+    const pId = parseTrackId(playing.uri);
+    if (pId && uriById.has(pId)) {
+      result.set(uriById.get(pId)!, {
+        title: playing.name,
+        artist: (playing.artists || [])
+          .map((a: any) => a?.name)
+          .filter(Boolean)
+          .join(', '),
+        album: playing.album?.name || '',
+        duration_ms: playing.duration?.milliseconds ?? null,
+      });
+    }
+  }
+
+  const remaining = ids.filter((id) => !result.has(uriById.get(id)!));
+  const cosmosGet = (globalThis as any).Spicetify?.CosmosAsync?.get;
+  if (remaining.length === 0 || typeof cosmosGet !== 'function') return result;
+
+  for (let i = 0; i < remaining.length; i += 50) {
+    throwIfAborted(signal);
+    const chunk = remaining.slice(i, i + 50);
+    try {
+      const data = await cosmosGet(`https://api.spotify.com/v1/tracks?ids=${chunk.join(',')}`);
+      for (const track of data?.tracks ?? []) {
+        if (!track?.id || !track?.name) continue;
+        const uri = uriById.get(track.id) ?? `spotify:track:${track.id}`;
+        result.set(uri, {
+          title: track.name,
+          artist: (track.artists || [])
+            .map((a: any) => a?.name)
+            .filter(Boolean)
+            .join(', '),
+          album: track.album?.name || '',
+          duration_ms: Number.isFinite(track.duration_ms) ? track.duration_ms : null,
+        });
+      }
+    } catch {
+      // Non-fatal: keep whatever DOM metadata was already available.
+    }
+  }
+  return result;
+}
+
 /** Last resort: whatever the virtualization has rendered. */
 function fromDom() {
   if (typeof document === 'undefined') return [];
@@ -219,14 +290,14 @@ function fromDom() {
     const uri = row.dataset.crateUri;
     if (!uri || seen.has(uri)) continue;
     seen.add(uri);
-    const link = row.querySelector('a[href*="/track/"]');
+    const meta = getRowTrackMeta(row);
     out.push({
       uri,
       id: uri.split(':')[2],
-      title: link?.textContent?.trim() || uri,
-      artist: '',
-      album: '',
-      duration_ms: null,
+      title: meta?.title || '',
+      artist: meta?.artist || '',
+      album: meta?.album || '',
+      duration_ms: meta?.duration_ms ?? null,
     });
   }
   return out;
@@ -258,7 +329,25 @@ export async function loadContextTracks({ onProgress, signal }: any = {}) {
 
   // The client could not list this page, so all there is to go on is what it has rendered.
   const renderedOnly = tracks.length === 0;
-  if (renderedOnly) tracks = fromDom();
+  if (renderedOnly) {
+    tracks = fromDom();
+    const unnamed = tracks.filter((t) => looksLikeRawUri(t.title)).map((t) => t.uri);
+    if (unnamed.length > 0) {
+      const details = await fetchTrackDetails(unnamed, { signal });
+      for (const track of tracks) {
+        const fetched = details.get(track.uri);
+        if (fetched) {
+          if (looksLikeRawUri(track.title)) track.title = fetched.title;
+          if (!track.artist && fetched.artist) track.artist = fetched.artist;
+          if (!track.album && fetched.album) track.album = fetched.album;
+          if (!track.duration_ms && fetched.duration_ms) track.duration_ms = fetched.duration_ms;
+        }
+        if (looksLikeRawUri(track.title)) {
+          track.title = 'Untitled track';
+        }
+      }
+    }
+  }
 
   const { enriched, settled } = await withTrackInfo(tracks, { onProgress, signal });
   // Said outright, so a caller that needs the whole list (a count, say) never has to guess from the

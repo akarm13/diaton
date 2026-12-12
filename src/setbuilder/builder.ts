@@ -11,6 +11,7 @@ import { formatBpm, formatKeyLabel } from '../music/format.ts';
 import { assessTransition, describeMove, pitchPercent } from '../music/mixing.ts';
 import { tempoFactorTag } from '../music/theory.ts';
 import {
+  fetchTrackDetails,
   listTrackSources,
   loadContextTracks,
   loadSourceTracks,
@@ -18,6 +19,7 @@ import {
 } from '../spotify/contextTracks.ts';
 import { isTrackUri, parseTrackId } from '../spotify/uri.ts';
 import { keyChip } from '../ui/chip.ts';
+import { createDropdown } from '../ui/dropdown.ts';
 import { ICON_ADD, ICON_FIT_CLASH, ICON_FIT_GOOD, ICON_FIT_OK } from '../ui/icons.ts';
 import { el } from '../utils/dom.ts';
 import { openDrawer } from './drawer.ts';
@@ -47,8 +49,9 @@ import {
  * the set is never suggested.
  */
 
-// How many suggestions are shown to begin with, and how many more each "Show more" reveals.
+// Default batch size for the pure session API. The UI opens with a larger window and auto-loads on scroll.
 const MAX_SUGGESTIONS = 12;
+const UI_SUGGESTION_BATCH = 50;
 // The source every session starts on: the list the builder was opened from.
 const THIS_LIST = 'this-list';
 
@@ -146,13 +149,24 @@ export function createBuilderSession(
       if (this.moreCount() > 0) shown += maxSuggestions;
       return shown;
     },
-    suggestions() {
+    suggestions(query = '') {
       const current = picked[picked.length - 1];
       if (!current) return [];
 
-      // Every candidate is scored, but only the ones shown get their move, level and pitch worked
-      // out: a loaded library is a couple of thousand candidates and a dozen rows.
-      return unpicked()
+      const q = String(query || '')
+        .trim()
+        .toLowerCase();
+      const filteredPool = q
+        ? unpicked().filter((candidate) => {
+            const hay =
+              `${candidate.title || ''} ${candidate.artist || ''} ${candidate.camelot || ''}`.toLowerCase();
+            return hay.includes(q);
+          })
+        : unpicked();
+
+      // Every candidate is scored, but only the visible window gets its move, level and pitch
+      // formatted: a loaded library is a couple of thousand candidates.
+      return filteredPool
         .map((candidate) => ({ candidate, score: pairScore(current, candidate, { bias }) }))
         .sort((a, b) => b.score - a.score)
         .slice(0, shown)
@@ -283,18 +297,38 @@ export async function openSetBuilder(anchorUri) {
   const all = tracks.map(hydrateCandidate).filter(Boolean);
   let anchor = anchorFor(anchorUri, all);
 
-  // If the anchor came from outside the loaded context rows, synthesize it from trackDb if possible.
+  // If the anchor came from outside the loaded context rows, synthesize it from trackDb + DOM/API.
   if (!anchor) {
     const id = parseTrackId(anchorUri);
     const info = id ? trackDb[id] : null;
     if (info) {
-      const details = readDomTrackDetails(anchorUri);
+      let details = readDomTrackDetails(anchorUri);
+      if (!details?.title || details.title.startsWith('spotify:track:')) {
+        const fetched = await fetchTrackDetails([anchorUri], { signal: drawer.signal });
+        if (drawer.signal.aborted) return;
+        const hit = fetched.get(anchorUri);
+        if (hit) details = hit;
+      }
       anchor = hydrateCandidate({
         uri: anchorUri,
         id,
         title: details?.title || 'This track',
         artist: details?.artist || '',
+        album: details?.album || '',
+        duration_ms: details?.duration_ms ?? null,
       });
+    }
+  } else if (!anchor.title || anchor.title.startsWith('spotify:track:')) {
+    const details =
+      readDomTrackDetails(anchorUri) ||
+      (await fetchTrackDetails([anchorUri], { signal: drawer.signal })).get(anchorUri);
+    if (drawer.signal.aborted) return;
+    if (details?.title) {
+      anchor = {
+        ...anchor,
+        title: details.title,
+        artist: anchor.artist || details.artist || '',
+      };
     }
   }
 
@@ -304,8 +338,21 @@ export async function openSetBuilder(anchorUri) {
     return;
   }
 
-  const session = createBuilderSession(anchor, all);
+  const session = createBuilderSession(anchor, all, { maxSuggestions: UI_SUGGESTION_BATCH });
   let downloading = false;
+  let filterQuery = '';
+  let sentinelObserver: IntersectionObserver | null = null;
+  let scrollHandler: (() => void) | null = null;
+
+  const disconnectAutoLoad = () => {
+    sentinelObserver?.disconnect?.();
+    sentinelObserver = null;
+    if (scrollHandler && drawer.bodyEl?.removeEventListener) {
+      drawer.bodyEl.removeEventListener('scroll', scrollHandler);
+      scrollHandler = null;
+    }
+  };
+  drawer.signal.addEventListener?.('abort', disconnectAutoLoad);
 
   // Where suggestions come from. `activeSource` is the one being ranked; `chosenSource` is what the
   // picker shows, which runs ahead of it while a source waits to be loaded or is loading.
@@ -406,24 +453,53 @@ export async function openSetBuilder(anchorUri) {
     render();
   };
 
-  /** The source picker, and under it whichever of Load, progress with Cancel, or a note applies. */
-  const sourceSection = () => {
-    const section = el('div', 'crate-drawer__section');
-    const label = el('label', 'crate-drawer__label', 'Suggest from');
-    const select = el('select', 'crate-source__select');
-    select.dataset.crateFocus = 'source';
-    select.id = 'crate-source-select';
-    label.setAttribute('for', select.id);
-    const options = [{ uri: THIS_LIST, name: 'This list' }, ...listed.sources];
-    for (const source of options) {
-      const option = el('option', '', source.name);
-      option.value = source.uri;
-      option.selected = source.uri === chosenSource;
-      select.appendChild(option);
+  /** The compact controls bar: Energy pills + custom searchable dark Source dropdown. */
+  const controlsSection = () => {
+    const section = el('div', 'crate-drawer__section crate-builder__controls');
+
+    // Compact row: Energy direction pills + Source selector side by side / cleanly wrapped.
+    const row = el('div', 'crate-builder__toolbar');
+
+    const bias = session.getBias();
+    const pills = el('div', 'crate-drawer__pills crate-builder__energy');
+    pills.setAttribute('role', 'group');
+    pills.setAttribute('aria-label', 'Energy direction');
+    for (const option of BIAS_OPTIONS) {
+      const pill = el(
+        'button',
+        `crate-drawer__pill${option.id === bias ? ' crate-drawer__pill--active' : ''}`,
+        option.label,
+      );
+      pill.type = 'button';
+      pill.dataset.crateFocus = `bias:${option.id}`;
+      pill.setAttribute('aria-pressed', String(option.id === bias));
+      pill.addEventListener('click', () => {
+        session.setBias(option.id);
+        render();
+      });
+      pills.appendChild(pill);
     }
-    select.value = chosenSource;
-    select.addEventListener('change', () => chooseSource(select.value));
-    section.append(label, select);
+
+    const sourceOptions = [
+      { value: THIS_LIST, label: 'This list' },
+      ...listed.sources.map((source) => ({ value: source.uri, label: source.name })),
+    ];
+    const sourcePicker = createDropdown({
+      id: 'crate-source-select',
+      focusKey: 'source',
+      ariaLabel: 'Suggest from',
+      options: sourceOptions,
+      value: chosenSource,
+      searchPlaceholder: 'Search playlists…',
+      onChange: (nextUri) => chooseSource(nextUri),
+      signal: drawer.signal,
+    });
+
+    const sourceWrap = el('div', 'crate-builder__source');
+    sourceWrap.appendChild(sourcePicker);
+
+    row.append(pills, sourceWrap);
+    section.appendChild(row);
 
     if (load) {
       const line = el('div', 'crate-source__line');
@@ -508,11 +584,11 @@ export async function openSetBuilder(anchorUri) {
   };
 
   const render = () => {
+    disconnectAutoLoad();
     activeProgress = null;
     const current = session.currentAnchor();
     const trail = session.getPicked();
-    const suggestions = session.suggestions();
-    const bias = session.getBias();
+    const suggestions = session.suggestions(filterQuery);
 
     const keyLabel = formatKeyLabel(current.key, current.mode, {
       // The same rule as the row badges below: with both off, the code alone (see compactKeyLabel).
@@ -524,10 +600,10 @@ export async function openSetBuilder(anchorUri) {
       `From ${current.title}${keyLabel ? ` · ${keyLabel}` : ''}${bpmLabel ? ` · ${bpmLabel}` : ''}`,
     );
 
-    const bodyFrag = el('div');
+    const bodyFrag = el('div', 'crate-builder__body');
 
-    // 1. The set so far, with runtime and Undo.
-    const trailSection = el('div', 'crate-drawer__section');
+    // 1. The set so far, compact and bounded so suggestions always own the bulk of the height.
+    const trailSection = el('div', 'crate-drawer__section crate-builder__trail-section');
     const trailHead = el('div', 'crate-drawer__bar');
     const approxMin = Math.max(1, Math.round(estimateSetDurationMs(trail) / 60_000));
     trailHead.appendChild(
@@ -584,70 +660,121 @@ export async function openSetBuilder(anchorUri) {
     trailSection.appendChild(trailList);
     bodyFrag.appendChild(trailSection);
 
-    // 2. Which way the energy should go next.
-    const biasSection = el('div', 'crate-drawer__section');
-    biasSection.appendChild(el('span', 'crate-drawer__label', 'Energy'));
-    const pills = el('div', 'crate-drawer__pills');
-    pills.setAttribute('role', 'group');
-    pills.setAttribute('aria-label', 'Energy direction');
-    for (const option of BIAS_OPTIONS) {
-      const pill = el(
-        'button',
-        `crate-drawer__pill${option.id === bias ? ' crate-drawer__pill--active' : ''}`,
-        option.label,
-      );
-      pill.type = 'button';
-      pill.dataset.crateFocus = `bias:${option.id}`;
-      pill.setAttribute('aria-pressed', String(option.id === bias));
-      pill.addEventListener('click', () => {
-        session.setBias(option.id);
-        render();
-      });
-      pills.appendChild(pill);
-    }
-    biasSection.appendChild(pills);
-    bodyFrag.appendChild(biasSection);
+    // 2. Compact Energy + Suggest From toolbar.
+    bodyFrag.appendChild(controlsSection());
 
-    // 3. Where the suggestions come from.
-    bodyFrag.appendChild(sourceSection());
-
-    // 4. Ranked next-track suggestions, a dozen at a time.
-    const suggestSection = el('div', 'crate-drawer__section');
+    // 3. Ranked next-track suggestions with inline filter and seamless scroll-to-load.
+    const suggestSection = el('div', 'crate-drawer__section crate-builder__suggest-section');
     const available = session.suggestionCount();
-    suggestSection.appendChild(
-      el(
-        'span',
-        'crate-drawer__label',
-        available > suggestions.length
-          ? `Suggestions · ${count(suggestions.length)} of ${count(available)}`
-          : 'Suggestions',
-      ),
-    );
-    if (suggestions.length === 0) {
-      suggestSection.appendChild(
-        el(
-          'p',
-          'crate-drawer__empty',
-          `No remaining unpicked tracks with key data in ${sourceName(activeSource)}.`,
-        ),
-      );
-    } else {
-      const list = el('div', 'crate-drawer__list');
-      for (const candidate of suggestions) list.appendChild(suggestionRow(candidate));
-      suggestSection.appendChild(list);
+    const suggestBar = el('div', 'crate-drawer__bar');
+    const headingText = filterQuery.trim()
+      ? `Suggestions · ${count(suggestions.length)} matching`
+      : available > suggestions.length
+        ? `Suggestions · ${count(suggestions.length)} of ${count(available)}`
+        : `Suggestions · ${count(available)}`;
+    const suggestLabel = el('span', 'crate-drawer__label', headingText);
+    suggestBar.appendChild(suggestLabel);
 
-      const more = session.moreCount();
-      if (more > 0) {
-        const moreBtn = el('button', 'crate-btn crate-btn--ghost', `Show ${more} more`);
-        moreBtn.type = 'button';
-        moreBtn.dataset.crateFocus = 'more';
-        moreBtn.addEventListener('click', () => {
-          session.showMore();
-          render();
-        });
-        suggestSection.appendChild(moreBtn);
-      }
+    if (available > 6) {
+      const filterInput = el('input', 'crate-builder__filter') as HTMLInputElement;
+      filterInput.type = 'search';
+      filterInput.placeholder = 'Filter title, artist, key…';
+      filterInput.setAttribute('aria-label', 'Filter suggestions');
+      filterInput.dataset.crateFocus = 'suggest-filter';
+      filterInput.value = filterQuery;
+      filterInput.addEventListener('input', () => {
+        filterQuery = filterInput.value;
+        renderSuggestionRows();
+      });
+      suggestBar.appendChild(filterInput);
     }
+    suggestSection.appendChild(suggestBar);
+
+    const listHost = el('div', 'crate-builder__list-host');
+    suggestSection.appendChild(listHost);
+
+    const renderSuggestionRows = () => {
+      disconnectAutoLoad();
+      const rows = session.suggestions(filterQuery);
+      const totalAvail = session.suggestionCount();
+      suggestLabel.textContent = filterQuery.trim()
+        ? `Suggestions · ${count(rows.length)} matching`
+        : totalAvail > rows.length
+          ? `Suggestions · ${count(rows.length)} of ${count(totalAvail)}`
+          : `Suggestions · ${count(totalAvail)}`;
+
+      listHost.textContent = '';
+      if (rows.length === 0) {
+        listHost.appendChild(
+          el(
+            'p',
+            'crate-drawer__empty',
+            filterQuery.trim()
+              ? `No suggestions matching "${filterQuery.trim()}".`
+              : `No remaining unpicked tracks with key data in ${sourceName(activeSource)}.`,
+          ),
+        );
+        return;
+      }
+
+      const list = el('div', 'crate-drawer__list');
+      for (const candidate of rows) list.appendChild(suggestionRow(candidate));
+      listHost.appendChild(list);
+
+      // Seamless scroll-to-load when more ranked candidates remain (no manual "Show more" clicks).
+      if (!filterQuery.trim() && session.moreCount() > 0) {
+        const sentinel = el(
+          'div',
+          'crate-builder__sentinel',
+          `Scroll for more (${count(totalAvail - rows.length)} remaining)`,
+        );
+        listHost.appendChild(sentinel);
+
+        const loadNextBatch = () => {
+          if (drawer.signal.aborted || session.moreCount() <= 0) return;
+          const prevCount = rows.length;
+          session.showMore();
+          const updated = session.suggestions(filterQuery);
+          for (let i = prevCount; i < updated.length; i += 1) {
+            list.appendChild(suggestionRow(updated[i]));
+          }
+          rows.length = 0;
+          rows.push(...updated);
+          const remaining = session.suggestionCount() - rows.length;
+          suggestLabel.textContent =
+            remaining > 0
+              ? `Suggestions · ${count(rows.length)} of ${count(session.suggestionCount())}`
+              : `Suggestions · ${count(session.suggestionCount())}`;
+          if (remaining > 0) {
+            sentinel.textContent = `Scroll for more (${count(remaining)} remaining)`;
+          } else {
+            disconnectAutoLoad();
+            sentinel.remove?.();
+          }
+        };
+
+        if (typeof IntersectionObserver === 'function') {
+          sentinelObserver = new IntersectionObserver(
+            (entries) => {
+              if (entries.some((e) => e.isIntersecting)) loadNextBatch();
+            },
+            { root: drawer.bodyEl, rootMargin: '160px' },
+          );
+          sentinelObserver.observe(sentinel);
+        }
+        if (drawer.bodyEl?.addEventListener) {
+          scrollHandler = () => {
+            const elBody = drawer.bodyEl;
+            if (!elBody) return;
+            const remainingPx = elBody.scrollHeight - elBody.scrollTop - elBody.clientHeight;
+            if (remainingPx < 160) loadNextBatch();
+          };
+          drawer.bodyEl.addEventListener('scroll', scrollHandler, { passive: true });
+        }
+      }
+    };
+
+    renderSuggestionRows();
     bodyFrag.appendChild(suggestSection);
 
     drawer.setBody(bodyFrag);

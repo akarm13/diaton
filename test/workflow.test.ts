@@ -1854,32 +1854,40 @@ test('builder.ts: another source is loaded only on request, with progress, a wor
     for (let i = 0; i < 400 && !check(); i += 1) await new Promise((r) => setTimeout(r, 5));
     assert.ok(check(), 'timed out waiting for the panel');
   };
+  const openSourceOptions = () => {
+    const trigger = byKey('source');
+    trigger.click();
+    const opts = document
+      .querySelectorAll('.crate-dropdown__option')
+      .map((o) => [o.dataset.value, o.querySelector('.crate-dropdown__option-label').textContent]);
+    trigger.click(); // close again
+    return opts;
+  };
   const choose = (uri) => {
-    const select = byKey('source');
-    select.value = uri;
-    select.dispatchEvent({ type: 'change' });
+    const trigger = byKey('source');
+    trigger.click();
+    const opt = document
+      .querySelectorAll('.crate-dropdown__option')
+      .find((o) => o.dataset.value === uri);
+    assert.ok(opt, `expected dropdown option ${uri}`);
+    opt.click();
   };
 
   await openSetBuilder('spotify:track:u1');
   await settle();
 
-  // The picker lists this list and the user's playlists, folders opened. This client has no
-  // Liked Songs API, which is said plainly instead of offering a source that cannot load.
-  const options = byKey('source').querySelectorAll('option');
-  assert.deepEqual(
-    options.map((o) => [o.value, o.textContent]),
-    [
-      ['this-list', 'This list'],
-      ['spotify:playlist:big', 'Big one'],
-      ['spotify:playlist:huge', 'Huge one'],
-      ['spotify:playlist:broken', 'Broken one'],
-    ],
-  );
+  // The custom dark dropdown lists this list and the user's playlists, folders opened. This client
+  // has no Liked Songs API, which is said plainly instead of offering a source that cannot load.
+  assert.deepEqual(openSourceOptions(), [
+    ['this-list', 'This list'],
+    ['spotify:playlist:big', 'Big one'],
+    ['spotify:playlist:huge', 'Huge one'],
+    ['spotify:playlist:broken', 'Broken one'],
+  ]);
   assert.deepEqual(notes(), [
     'This Spotify client cannot list Liked Songs, so that source is not offered.',
   ]);
   assert.deepEqual(addRows(), ['add:spotify:track:u2', 'add:spotify:track:u3']);
-  assert.equal(byKey('more'), undefined);
 
   // Picking a source loads nothing: it offers Load, and says what loading will do.
   const listedBefore = listing.length;
@@ -1937,33 +1945,33 @@ test('builder.ts: another source is loaded only on request, with progress, a wor
     'the abandoned load never lands',
   );
 
-  // A load that runs to the end switches the suggestions over, a dozen at a time.
+  // A load that runs to the end switches the suggestions over (all 29 fit in the 50-row window).
   choose('spotify:playlist:big');
   byKey('source-load').click();
-  await until(() => addRows().length === 12);
+  await until(() => addRows().length === 29);
   assert.equal(byKey('source').value, 'spotify:playlist:big');
   assert.equal(byKey('source-load'), undefined);
   assert.ok(addRows().every((key) => key.startsWith('add:spotify:track:b')));
   const label = document.querySelectorAll('.crate-drawer__label').map((n) => n.textContent);
-  assert.ok(label.includes('Suggestions · 12 of 29'), label.join(' | '));
-
-  // Show more keeps focus on the button while there is more, and reveals the rest in steps.
-  assert.equal(byKey('more').textContent, 'Show 12 more');
-  byKey('more').focus();
-  byKey('more').click();
-  assert.equal(addRows().length, 24);
-  assert.equal(document.activeElement, byKey('more'));
-  assert.equal(byKey('more').textContent, 'Show 5 more');
-  byKey('more').click();
-  assert.equal(addRows().length, 29);
+  assert.ok(label.includes('Suggestions · 29'), label.join(' | '));
+  // No manual "Show X more" button: lists fit naturally and large lists auto-load on scroll.
   assert.equal(byKey('more'), undefined);
   // The anchor is in that playlist and already in the set: never suggested, whatever the source.
   assert.ok(!addRows().includes('add:spotify:track:u1'));
+  // Inline suggestion filter narrows visible matches without re-loading.
+  const filterInput = byKey('suggest-filter');
+  assert.ok(filterInput);
+  filterInput.value = 'Big 5';
+  filterInput.dispatchEvent({ type: 'input' });
+  assert.deepEqual(addRows(), ['add:spotify:track:b5']);
+  filterInput.value = '';
+  filterInput.dispatchEvent({ type: 'input' });
+  assert.equal(addRows().length, 29);
   // Nor is a track added from it, once added.
   byKey('add:spotify:track:b0').click();
   await settle();
   assert.ok(!addRows().includes('add:spotify:track:b0'));
-  assert.equal(addRows().length, 12, 'a pick starts the list from the top again');
+  assert.equal(addRows().length, 28);
 
   // Going back to a source already loaded is immediate, with no second load.
   const listedNow = listing.length;
@@ -1971,10 +1979,10 @@ test('builder.ts: another source is loaded only on request, with progress, a wor
   assert.deepEqual(addRows(), ['add:spotify:track:u2', 'add:spotify:track:u3']);
   choose('spotify:playlist:big');
   assert.equal(byKey('source-load'), undefined);
-  assert.equal(addRows().length, 12);
+  assert.equal(addRows().length, 28);
   assert.equal(listing.length, listedNow);
 
-  // A source over the cap loads its most recent 2,000 and the panel says so.
+  // A source over the cap loads its most recent 2,000, opens the first 50, and offers scroll-load.
   choose('spotify:playlist:huge');
   byKey('source-load').click();
   await until(() => notes().some((note) => /most recently added/.test(note)));
@@ -1982,13 +1990,14 @@ test('builder.ts: another source is loaded only on request, with progress, a wor
     notes().includes('Only the 2,000 most recently added of 2,100 tracks are loaded.'),
     notes().join(' | '),
   );
+  assert.equal(addRows().length, 50);
   assert.ok(addRows().every((key) => /^add:spotify:track:h\d+$/.test(key)));
-  byKey('more').click();
   const hugeIds = addRows().map((key) => Number(key.replace('add:spotify:track:h', '')));
   assert.ok(
     hugeIds.every((n) => n >= 100),
     'the oldest hundred were not loaded',
   );
+  assert.ok(document.querySelector('.crate-builder__sentinel'));
 
   // A source that fails to load says so and leaves the suggestions where they were.
   choose('spotify:playlist:broken');
@@ -1999,7 +2008,7 @@ test('builder.ts: another source is loaded only on request, with progress, a wor
     notes().join(' | '),
   );
   assert.equal(byKey('source').value, 'spotify:playlist:huge');
-  assert.equal(addRows().length, 24, 'what was showing is still showing');
+  assert.equal(addRows().length, 50, 'what was showing is still showing');
 
   // Closing the drawer mid-load stops it: nothing lands afterwards and nothing is reported.
   clearContextCache();
@@ -2053,13 +2062,15 @@ test('builder.ts: with no playlist or library API the builder stays on this list
   await openSetBuilder('spotify:track:u1');
   await new Promise((resolve) => setTimeout(resolve, 0));
 
-  const select = document
+  const sourceBtn = document
     .querySelectorAll('[data-crate-focus]')
     .find((n) => n.dataset.crateFocus === 'source');
+  sourceBtn.click();
   assert.deepEqual(
-    select.querySelectorAll('option').map((o) => o.textContent),
+    document.querySelectorAll('.crate-dropdown__option-label').map((o) => o.textContent),
     ['This list'],
   );
+  sourceBtn.click();
   assert.deepEqual(
     document.querySelectorAll('.crate-source__note').map((n) => n.textContent),
     [

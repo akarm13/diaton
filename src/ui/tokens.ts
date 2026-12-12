@@ -117,6 +117,35 @@ export function baseCss() {
   return baseCssText;
 }
 
+/**
+ * Sync Spotify's actual runtime font stacks onto `:root`. Spotify declares `--encore-body-font-stack`
+ * on `.encore-dark-theme` / `body` rather than `:root`, so `:root` variables referencing it would
+ * otherwise resolve to the generic fallback.
+ */
+export function syncSpotifyTypography() {
+  if (typeof document === 'undefined' || typeof getComputedStyle !== 'function') return;
+  try {
+    const host =
+      document.querySelector('.encore-dark-theme') ||
+      document.querySelector('.Root__main-view') ||
+      document.body;
+    if (!host) return;
+    const cs = getComputedStyle(host);
+    const bodyStack =
+      cs.getPropertyValue('--encore-body-font-stack')?.trim() || cs.fontFamily?.trim();
+    const titleStack = cs.getPropertyValue('--encore-title-font-stack')?.trim();
+    const rootStyle = document.documentElement?.style;
+    if (rootStyle && bodyStack) {
+      rootStyle.setProperty('--crate-font', bodyStack);
+    }
+    if (rootStyle && titleStack) {
+      rootStyle.setProperty('--crate-font-title', titleStack);
+    }
+  } catch {
+    // Keep CSS fallback stack in minimal DOM test shims.
+  }
+}
+
 export function initDesign() {
   let style = document.getElementById(STYLE_ID);
   if (!style) {
@@ -125,4 +154,5 @@ export function initDesign() {
     document.head.appendChild(style);
   }
   style.textContent = tokenCss() + '\n' + baseCss();
+  syncSpotifyTypography();
 }

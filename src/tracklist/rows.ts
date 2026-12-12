@@ -131,6 +131,120 @@ export function getTracklistTrackUri(row: any): string | null {
   return findFiberUri(row, readTrackUri);
 }
 
+export interface RowTrackMeta {
+  title: string;
+  artist: string;
+  album: string;
+  duration_ms: number | null;
+}
+
+function extractMetaFromObject(candidate: any): RowTrackMeta | null {
+  if (!candidate || typeof candidate !== 'object') return null;
+  const obj = candidate.track && typeof candidate.track === 'object' ? candidate.track : candidate;
+  if (typeof obj.uri !== 'string' || !obj.uri.startsWith(TRACK_URI_PREFIX)) return null;
+  const rawTitle =
+    typeof obj.name === 'string' ? obj.name : typeof obj.title === 'string' ? obj.title : '';
+  const title = rawTitle.trim();
+  if (!title) return null;
+  const artist = Array.isArray(obj.artists)
+    ? obj.artists
+        .map((a: any) => (typeof a === 'string' ? a : a?.name))
+        .filter(Boolean)
+        .join(', ')
+    : typeof obj.artist === 'string'
+      ? obj.artist.trim()
+      : '';
+  const album =
+    typeof obj.album === 'string'
+      ? obj.album.trim()
+      : typeof obj.album?.name === 'string'
+        ? obj.album.name.trim()
+        : '';
+  const rawDur = obj.duration?.milliseconds ?? obj.duration_ms ?? null;
+  const duration_ms = Number.isFinite(rawDur) && rawDur > 0 ? Number(rawDur) : null;
+  return { title, artist, album, duration_ms };
+}
+
+function searchFiberForMeta(root: Record<string, any>): RowTrackMeta | null {
+  const seen = new WeakSet<object>();
+  const stack: Array<{ node: Record<string, any>; depth: number }> = [{ node: root, depth: 0 }];
+
+  while (stack.length > 0) {
+    const { node, depth } = stack.pop()!;
+    if (depth > MAX_WALK_DEPTH || seen.has(node)) continue;
+    seen.add(node);
+
+    const direct =
+      extractMetaFromObject(node) ??
+      extractMetaFromObject(node.item) ??
+      extractMetaFromObject(node.value?.item) ??
+      extractMetaFromObject(node.track);
+    if (direct) return direct;
+
+    const nextDepth = depth + 1;
+    if (node.props && typeof node.props === 'object' && node.props !== node) {
+      stack.push({ node: node.props, depth: nextDepth });
+    }
+    const branch = node.children ?? node.props?.children;
+    if (Array.isArray(branch)) {
+      for (let idx = branch.length - 1; idx >= 0; idx -= 1) {
+        const entry = branch[idx];
+        if (entry && typeof entry === 'object') {
+          stack.push({
+            node: entry.props && typeof entry.props === 'object' ? entry.props : entry,
+            depth: nextDepth,
+          });
+        }
+      }
+    } else if (branch && typeof branch === 'object') {
+      stack.push({ node: branch, depth: nextDepth });
+    }
+  }
+  return null;
+}
+
+/**
+ * Extract human-readable track metadata (title, artist, album, duration) from a rendered Spotify
+ * tracklist row via React fiber first, then multiple resilient DOM selectors.
+ */
+export function getRowTrackMeta(row: any): RowTrackMeta | null {
+  if (!row || typeof row !== 'object') return null;
+
+  const fiber = findFiberNode(row);
+  if (fiber) {
+    let ancestor = fiber.return;
+    for (let hop = 0; ancestor && hop < MAX_ANCESTOR_HOPS; hop += 1, ancestor = ancestor.return) {
+      const p = ancestor.memoizedProps;
+      const found =
+        extractMetaFromObject(p) ??
+        extractMetaFromObject(p?.item) ??
+        extractMetaFromObject(p?.track) ??
+        extractMetaFromObject(p?.children?.props);
+      if (found) return found;
+    }
+    const rootProps = fiber.pendingProps ?? fiber.memoizedProps;
+    if (rootProps && typeof rootProps === 'object') {
+      const walked = searchFiberForMeta(rootProps);
+      if (walked) return walked;
+    }
+  }
+
+  const titleNode =
+    row.querySelector?.('a[href*="/track/"]') ??
+    row.querySelector?.('[data-testid="internal-track-link"]') ??
+    row.querySelector?.('.main-trackList-rowTitle') ??
+    row.querySelector?.('.standalone-ellipsis-one-line');
+  const title = titleNode?.textContent?.trim() || '';
+  const artist = Array.from(row.querySelectorAll?.('a[href*="/artist/"]') ?? [])
+    .map((node: any) => node?.textContent?.trim())
+    .filter(Boolean)
+    .join(', ');
+  const album = row.querySelector?.('a[href*="/album/"]')?.textContent?.trim() || '';
+
+  if (!title && !artist && !album) return null;
+  return { title, artist, album, duration_ms: null };
+}
+
 function rowDataUri(row: any): string | null {
   const value = row.getAttribute?.('data-uri') || row.getAttribute?.('data-context-item-uri');
   return typeof value === 'string' ? value : null;
