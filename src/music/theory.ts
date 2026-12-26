@@ -332,3 +332,75 @@ export function describeCamelot(code) {
     energy: compatible.energy,
   };
 }
+
+/** All 24 Camelot codes in wheel order (minor ring 1A..12A, then major ring 1B..12B). */
+export const ALL_CAMELOT_CODES: ReadonlyArray<string> = [
+  '1A',
+  '2A',
+  '3A',
+  '4A',
+  '5A',
+  '6A',
+  '7A',
+  '8A',
+  '9A',
+  '10A',
+  '11A',
+  '12A',
+  '1B',
+  '2B',
+  '3B',
+  '4B',
+  '5B',
+  '6B',
+  '7B',
+  '8B',
+  '9B',
+  '10B',
+  '11B',
+  '12B',
+];
+
+/**
+ * Pure tap-tempo estimator. Resets automatically after `resetGapMs` of silence and computes a
+ * rolling BPM rounded to 0.1 across up to `maxTaps` timestamps within `[30, 300]` BPM.
+ */
+export function createTapTempo({
+  resetGapMs = 2500,
+  maxTaps = 8,
+}: { resetGapMs?: number; maxTaps?: number } = {}) {
+  let taps: number[] = [];
+
+  return {
+    reset() {
+      taps = [];
+    },
+    tap(now = Date.now()): { bpm: number | null; count: number } {
+      if (!Number.isFinite(now)) return { bpm: null, count: taps.length };
+      if (
+        taps.length > 0 &&
+        (now - taps[taps.length - 1] > resetGapMs || now <= taps[taps.length - 1])
+      ) {
+        taps = [now];
+        return { bpm: null, count: 1 };
+      }
+      taps.push(now);
+      if (taps.length > Math.max(2, maxTaps)) {
+        taps.shift();
+      }
+      if (taps.length < 2) {
+        return { bpm: null, count: taps.length };
+      }
+      const avgIntervalMs = (taps[taps.length - 1] - taps[0]) / (taps.length - 1);
+      if (avgIntervalMs <= 0) return { bpm: null, count: taps.length };
+      const rawBpm = 60_000 / avgIntervalMs;
+      if (rawBpm < 30 || rawBpm > 300) {
+        return { bpm: null, count: taps.length };
+      }
+      return {
+        bpm: Math.round(rawBpm * 10) / 10,
+        count: taps.length,
+      };
+    },
+  };
+}

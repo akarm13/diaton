@@ -65,6 +65,11 @@ export function createChip(code, label: any = code, options: any = {}) {
     if (options.ariaLabel) {
       chip.setAttribute('aria-label', options.ariaLabel);
     }
+  } else if (options.editable) {
+    chip.dataset.crateEditable = 'true';
+    chip.setAttribute('role', 'button');
+    chip.tabIndex = 0;
+    chip.setAttribute('aria-label', options.ariaLabel || 'Unknown key, set key and BPM');
   } else if (options.ariaLabel) {
     chip.setAttribute('aria-label', options.ariaLabel);
   }
@@ -78,7 +83,7 @@ export function createChip(code, label: any = code, options: any = {}) {
  * popover says what the disagreement is whatever the setting.
  */
 export function keyIsUncertain(info) {
-  if (!CONFIG.keyConfidence || !info) return false;
+  if (!CONFIG.keyConfidence || !info || info.keySource === 'user') return false;
   return classifyKeyReadings(info.key, info.mode, info.altKey, info.altMode) === 'other';
 }
 

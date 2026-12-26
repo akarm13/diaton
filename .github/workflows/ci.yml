@@ -34,6 +34,9 @@ jobs:
           test -s dist/diaton.js
           grep -q 'crate-config' dist/diaton.js
 
+      - name: Headless Chrome UI smoke tests
+        run: npm run test:ui
+
       # The helper and remote bridge: tiddl 3 needs Python 3.13, so test on that.
       - uses: actions/setup-python@v5
         with:

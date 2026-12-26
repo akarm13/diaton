@@ -878,6 +878,7 @@ test('window.__crateDispose removes the floating pill DOM and resets progress st
         removeEventListener: () => {},
       },
       SVGIcons: { download: '', queue: '' },
+      React: { createElement: () => ({}) },
     },
   });
 

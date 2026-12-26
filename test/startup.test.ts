@@ -8,6 +8,7 @@ const complete = () => ({
   Platform: { History: { listen: () => () => {} } },
   Menu: { Item: class {} },
   ContextMenu: { Item: class {} },
+  React: { createElement: () => ({}) },
 });
 
 test('startup waits for every API it dereferences, not just Platform', () => {
@@ -17,7 +18,7 @@ test('startup waits for every API it dereferences, not just Platform', () => {
   // What the old check accepted: Platform is there, but History and the menus are not yet.
   assert.equal(startupApisReady({ showNotification: () => {}, Platform: {} }), false);
 
-  for (const drop of ['showNotification', 'Menu', 'ContextMenu']) {
+  for (const drop of ['showNotification', 'Menu', 'ContextMenu', 'React']) {
     const spicetify = complete();
     delete spicetify[drop];
     assert.equal(startupApisReady(spicetify), false, `without ${drop}`);

@@ -1879,3 +1879,59 @@ export function scoreSeams(ordered) {
     outlierIndices,
   };
 }
+
+/**
+ * Finds up to `limit` stepping-stone tracks from `pool` that cleanly bridge a clashing transition
+ * `fromTrack -> candidate -> toTrack` without introducing a clash on either side.
+ *
+ * Ranks by bottleneck quality `min(pairScore(from, B), pairScore(B, to))` first so both halves of
+ * the bridge mix smoothly, breaking ties by mean transition score.
+ */
+export function findBridgeCandidates(
+  fromTrack: any,
+  toTrack: any,
+  pool: any[],
+  { heldUris = null, limit = 3 }: { heldUris?: Set<string> | null; limit?: number } = {},
+) {
+  if (!fromTrack || !toTrack || !Array.isArray(pool) || pool.length === 0) return [];
+  const blocked = heldUris instanceof Set ? heldUris : new Set<string>();
+  const seen = new Set<string>();
+  const matches: Array<{
+    track: any;
+    left: any;
+    right: any;
+    minScore: number;
+    avgScore: number;
+    rankScore: number;
+  }> = [];
+
+  for (const cand of pool) {
+    const uri = cand?.uri;
+    if (!uri || seen.has(uri)) continue;
+    seen.add(uri);
+    if (uri === fromTrack.uri || uri === toTrack.uri || blocked.has(uri)) continue;
+
+    const left = assessTransition(fromTrack, cand);
+    if (left.level === 'clash' || left.level === 'unknown') continue;
+    const right = assessTransition(cand, toTrack);
+    if (right.level === 'clash' || right.level === 'unknown') continue;
+
+    const s1 = pairScore(fromTrack, cand);
+    const s2 = pairScore(cand, toTrack);
+    const minScore = Math.min(s1, s2);
+    const avgScore = (s1 + s2) * 0.5;
+    const bothGreatBonus = left.level === 'great' && right.level === 'great' ? 0.05 : 0;
+
+    matches.push({
+      track: cand,
+      left,
+      right,
+      minScore,
+      avgScore,
+      rankScore: minScore + avgScore * 0.25 + bothGreatBonus,
+    });
+  }
+
+  matches.sort((a, b) => b.rankScore - a.rankScore || b.avgScore - a.avgScore);
+  return matches.slice(0, Math.max(1, limit));
+}

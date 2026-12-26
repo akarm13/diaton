@@ -51,6 +51,18 @@ export const ICON_ADD = svg('<circle cx="8" cy="8" r="6.25"/><path d="M8 5.25v5.
 export const ICON_PLAY =
   '<svg viewBox="0 0 16 16" width="14" height="14" fill="currentcolor" aria-hidden="true"><path d="M4 2.6v10.8a.6.6 0 0 0 .9.5l8.6-5.4a.6.6 0 0 0 0-1L4.9 2.1a.6.6 0 0 0-.9.5Z"/></svg>';
 
+/** Crossfade / transition seam preview glyph (two crossing curves into arrows). */
+export const ICON_MIX = svg(
+  '<path d="M2.25 4.75h2.4c1.8 0 2.7 6.5 4.7 6.5h4.15"/><path d="M2.25 11.25h2.4c1.2 0 2-2.2 2.8-3.8m1.9-2.7h4.15"/><path d="M11.75 3l1.75 1.75-1.75 1.75M11.75 9.5l1.75 1.75-1.75 1.75"/>',
+  14,
+);
+
+/** Swap / replace track glyph. */
+export const ICON_SWAP = svg(
+  '<path d="M3 5.25h9.5M10.25 3l2.25 2.25-2.25 2.25M13 10.75H3.5M5.75 8.5L3.5 10.75 5.75 13"/>',
+  14,
+);
+
 /** Set planner row tools: pin start, pin end, lock in place. */
 export const ICON_PIN_START =
   '<svg viewBox="0 0 16 16" width="14" height="14" fill="currentcolor" aria-hidden="true"><path d="M2 2h1.5v12H2zM5.5 2.9v10.2a.5.5 0 0 0 .78.42l7.6-5.1a.5.5 0 0 0 0-.84l-7.6-5.1a.5.5 0 0 0-.78.42Z"/></svg>';

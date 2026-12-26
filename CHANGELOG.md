@@ -1,5 +1,21 @@
 # Changelog
 
+## v2.1.0
+
+### Set Builder & Set Planner upgrades
+
+- Migrated Set Builder and Diaton Settings to `Spicetify.React` JSX with zero bundled React runtime bytes and minified stylesheet injection.
+- Unlocked full editing in Set Builder's `Your set` trail: drag-and-drop or `Alt+↑`/`Alt+↓` reordering, seed track replacement and removal, multi-step undo, and clicking any earlier track to branch and insert tracks mid-set with dual-neighbor harmonic scoring.
+- Added persistent multi-playlist crate pools (`+ Pool` and crate toggle chips that stay warm across drawer closes and route changes) plus a `Follow Now Playing` live DJ co-pilot toggle that ignores short audition previews.
+- Added 2-hop clean onward mix counts (`N next`, flagging and demoting `0 next` harmonic/tempo dead-ends), energy and duration badges on suggestion rows, and combinable 1-click mix filter pills (`Clean only`, `Same key`, `+Energy`, `±3% BPM`, `No dead-ends`).
+- Added 1-click `Hear mix` outro-to-drop transition previews (~8s outgoing outro into incoming drop at ~35%), drop-point track auditioning with `−15s` / `+30s` scrub controls, persistent IndexedDB drafts for Set Builder and Set Planner, an interactive SVG BPM/energy/clash arc graph, and 1-click 2-hop harmonic clash bridging in Set Planner.
+
+### Tracklist filtering, manual key/BPM overrides & quality gates
+
+- Added an interactive Diaton column-header popover with a 24-key Camelot wheel picker, BPM range presets and custom min/max bounds (`½× / 2×` aware), `Match Now Playing`, and 1-click `Order this list as a set`.
+- Added inline manual Camelot key and BPM overrides (including clickable `XX` unknown badges) with an 8-tap sliding-median Tap Tempo calculator persisted across metadata refreshes.
+- Added headless Chrome E2E UI smoke tests across 5 scenes in CI and enabled strict TypeScript compiler checks across `src/`, `test/`, and `showcase/`.
+
 ## v2.0.1
 
 ### Set Builder & Drawer UX fixes

@@ -1,10 +1,19 @@
 import { autoUpdate, computePosition, flip, offset, shift, size } from '@floating-ui/dom';
 import { CONFIG } from '../config.ts';
-import { CACHE_SCHEMA_VERSION, trackDb } from '../data/trackCache.ts';
-import { describeKeyConfidence } from '../music/format.ts';
 import {
+  CACHE_SCHEMA_VERSION,
+  clearTrackManualOverride,
+  setTrackManualOverride,
+  trackDb,
+} from '../data/trackCache.ts';
+import { describeKeyConfidence, formatKeyLabel, formatTempoValue } from '../music/format.ts';
+import {
+  ALL_CAMELOT_CODES,
+  camelotFromKey,
   compatibleKeys,
+  createTapTempo,
   describeCamelot,
+  keyFromCamelot,
   scaleNotes,
   scalePitchClasses,
   tempoReadings,
@@ -29,7 +38,8 @@ import { chipStyle } from './tokens.ts';
 
 const POPOVER_ID = 'crate-popover';
 const CLOSE_DELAY_MS = 220;
-const FOCUSABLE_SELECTOR = 'button:not([disabled]), [tabindex]:not([tabindex="-1"])';
+const FOCUSABLE_SELECTOR =
+  'button:not([disabled]), select:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 let popover = null;
 let activeChip = null;
@@ -76,7 +86,7 @@ function recordFor(uri) {
  * and asking again on every hover would learn nothing.
  */
 function needsSecondReading(record) {
-  if (!record || record.keySource === 'attributes') return false;
+  if (!record || record.keySource === 'attributes' || record.keySource === 'user') return false;
   if (Number.isInteger(record.altKey)) return false;
   return Boolean(record.partial) || !(record.v >= CACHE_SCHEMA_VERSION) || !record.keySource;
 }
@@ -211,15 +221,173 @@ function moveButton(code, move, tempo) {
   return button;
 }
 
+function buildOverrideEditor(trackId, record, initialCamelot, initialTempo, onApplied) {
+  const editor = el('div', 'crate-popover__editor');
+  const tapSession = createTapTempo();
+
+  const row = el('div', 'crate-popover__editor-row');
+  const keySelect = el(
+    'select',
+    'crate-field crate-select crate-popover__editor-key',
+  ) as HTMLSelectElement;
+  keySelect.setAttribute('aria-label', 'Override musical key');
+
+  const emptyOpt = el('option', '', 'Key —') as HTMLOptionElement;
+  emptyOpt.value = '';
+  keySelect.appendChild(emptyOpt);
+
+  for (const code of ALL_CAMELOT_CODES) {
+    const parsed = keyFromCamelot(code);
+    const label = parsed
+      ? formatKeyLabel(parsed.key, parsed.mode, { showKey: true, showCamelot: true })
+      : code;
+    const opt = el('option', '', label) as HTMLOptionElement;
+    opt.value = code;
+    if (code === initialCamelot) opt.selected = true;
+    keySelect.appendChild(opt);
+  }
+
+  const bpmInput = el('input', 'crate-field crate-popover__editor-bpm') as HTMLInputElement;
+  bpmInput.type = 'number';
+  bpmInput.min = '30';
+  bpmInput.max = '300';
+  bpmInput.step = '0.1';
+  bpmInput.placeholder = 'BPM';
+  bpmInput.value = formatTempoValue(initialTempo);
+  bpmInput.setAttribute('aria-label', 'Override BPM');
+
+  const tapBtn = el(
+    'button',
+    'crate-btn crate-btn--ghost crate-btn--small crate-popover__tap',
+    'Tap',
+  );
+  tapBtn.type = 'button';
+  tapBtn.title = 'Tap along to measure tempo';
+  tapBtn.setAttribute('aria-label', 'Tap tempo');
+  tapBtn.addEventListener('click', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const { bpm, count } = tapSession.tap();
+    if (bpm != null) {
+      bpmInput.value = String(bpm);
+      tapBtn.textContent = `${Math.round(bpm)}`;
+    } else {
+      tapBtn.textContent = count === 1 ? 'Tap…' : 'Tap';
+    }
+  });
+
+  row.append(keySelect, bpmInput, tapBtn);
+  editor.appendChild(row);
+
+  const actions = el('div', 'crate-popover__editor-actions');
+  const saveBtn = el('button', 'crate-btn crate-btn--primary crate-btn--small', 'Save');
+  saveBtn.type = 'button';
+  const applySave = async () => {
+    const chosenCode = keySelect.value;
+    const parsedKey = chosenCode ? keyFromCamelot(chosenCode) : null;
+    const rawBpm = Number(bpmInput.value);
+    const hasBpm =
+      bpmInput.value.trim() !== '' && Number.isFinite(rawBpm) && rawBpm >= 30 && rawBpm <= 300;
+    if (!parsedKey && !hasBpm) return;
+    saveBtn.disabled = true;
+    await setTrackManualOverride(trackId, {
+      key: parsedKey ? parsedKey.key : undefined,
+      mode: parsedKey ? parsedKey.mode : undefined,
+      tempo: hasBpm ? rawBpm : undefined,
+    });
+    document.dispatchEvent(new CustomEvent('crate-config-changed'));
+    onApplied();
+  };
+  saveBtn.addEventListener('click', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    void applySave();
+  });
+  bpmInput.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      void applySave();
+    }
+  });
+  actions.appendChild(saveBtn);
+
+  const hasOverride = Boolean(
+    record?.manualOverride || record?.keySource === 'user' || record?.tempoSource === 'user',
+  );
+  if (hasOverride) {
+    const resetBtn = el('button', 'crate-btn crate-btn--ghost crate-btn--small', 'Reset');
+    resetBtn.type = 'button';
+    resetBtn.title = "Restore Spotify's detected key and BPM";
+    resetBtn.addEventListener('click', async (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      resetBtn.disabled = true;
+      await clearTrackManualOverride(trackId);
+      document.dispatchEvent(new CustomEvent('crate-config-changed'));
+      onApplied();
+    });
+    actions.appendChild(resetBtn);
+  }
+
+  editor.appendChild(actions);
+  return editor;
+}
+
+function renderKeylessEditor(meta) {
+  popover.textContent = '';
+  const trackId = parseTrackId(meta.uri);
+  const record = recordFor(meta.uri);
+  const storedTempo = record?.tempo ?? meta.tempo;
+  const tempo = tempoReadings(storedTempo, { precise: true });
+
+  const head = el('div', 'crate-popover__head');
+  const heading = el('div', 'crate-popover__heading');
+  heading.appendChild(el('span', 'crate-popover__title', 'Unknown key'));
+  heading.appendChild(
+    el(
+      'span',
+      'crate-popover__sub',
+      tempo.bpm ? `${tempo.bpm} BPM · set key or tap tempo` : 'Spotify has no key for this track',
+    ),
+  );
+  head.appendChild(heading);
+  popover.appendChild(head);
+
+  if (trackId) {
+    popover.appendChild(
+      buildOverrideEditor(trackId, record, '', storedTempo, () => {
+        const updated = trackDb[trackId];
+        const nextCode = updated ? camelotFromKey(updated.key, updated.mode) : null;
+        if (nextCode) {
+          const nextInfo = describeCamelot(nextCode);
+          if (nextInfo) {
+            render(nextInfo, {
+              tempo: updated.tempo,
+              source: updated.source || 'user',
+              uri: meta.uri,
+            });
+            position();
+            return;
+          }
+        }
+        close({ restoreFocus: true });
+      }),
+    );
+  }
+}
+
 function render(info, meta) {
   popover.textContent = '';
+  const trackId = parseTrackId(meta.uri);
+  const record = recordFor(meta.uri);
+  const effectiveTempo = record?.tempo ?? meta.tempo;
 
   // One decimal here when the stored tempo has one; the rows and the player bar keep whole numbers.
-  const tempo = tempoReadings(meta.tempo, { precise: true });
+  const tempo = tempoReadings(effectiveTempo, { precise: true });
   // What the filter computes with is the stored tempo, not the figure printed above it.
-  const validTempo = tempo.bpm ? meta.tempo : null;
+  const validTempo = tempo.bpm ? effectiveTempo : null;
 
-  // Header: the badge, the key in full, the tempo and its other reading.
+  // Header: the badge, the key in full, the tempo and its other reading, plus optional Edit toggle.
   const head = el('div', 'crate-popover__head');
   const heading = el('div', 'crate-popover__heading');
   heading.appendChild(el('span', 'crate-popover__title', `${info.tonic} ${info.mode}`));
@@ -233,7 +401,51 @@ function render(info, meta) {
     );
   }
   head.append(keyChip(info.code), heading);
+
+  let editorSlot: HTMLElement | null = null;
+  if (trackId) {
+    const editBtn = el(
+      'button',
+      'crate-btn crate-btn--ghost crate-btn--small crate-popover__edit-btn',
+      'Edit',
+    );
+    editBtn.type = 'button';
+    editBtn.setAttribute('aria-expanded', 'false');
+    editBtn.setAttribute('aria-label', 'Edit key and BPM');
+    editorSlot = el('div', 'crate-popover__editor-wrap');
+    editorSlot.hidden = true;
+    editBtn.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!editorSlot) return;
+      const opening = editorSlot.hidden;
+      editorSlot.hidden = !opening;
+      editBtn.setAttribute('aria-expanded', String(opening));
+      if (opening && editorSlot.childElementCount === 0) {
+        editorSlot.appendChild(
+          buildOverrideEditor(trackId, recordFor(meta.uri), info.code, effectiveTempo, () => {
+            const updated = trackDb[trackId];
+            const nextCode = updated ? camelotFromKey(updated.key, updated.mode) : null;
+            const nextInfo = nextCode ? describeCamelot(nextCode) : null;
+            if (nextInfo) {
+              render(nextInfo, {
+                tempo: updated?.tempo ?? effectiveTempo,
+                source: updated?.source || meta.source,
+                uri: meta.uri,
+              });
+              position();
+            } else {
+              close({ restoreFocus: true });
+            }
+          }),
+        );
+      }
+      position();
+    });
+    head.appendChild(editBtn);
+  }
   popover.appendChild(head);
+  if (editorSlot) popover.appendChild(editorSlot);
 
   // The scale: a keyboard, the spelled notes, and copy.
   const scale = el('div', 'crate-popover__scale');
@@ -296,7 +508,6 @@ function render(info, meta) {
 
   // Honesty note (DESIGN.md): quiet, and specific about this track where the record allows it.
   const note = el('div', 'crate-popover__note');
-  const record = recordFor(meta.uri);
   fillNote(note, record, meta.source);
   popover.appendChild(note);
 
@@ -383,8 +594,12 @@ function position() {
 }
 
 function open(chip) {
-  const info = describeCamelot(chip.dataset.camelot);
-  if (!info) return;
+  const trackId = parseTrackId(chip.dataset?.crateUri);
+  const liveRecord = trackId ? trackDb[trackId] : null;
+  const liveCamelot = liveRecord ? camelotFromKey(liveRecord.key, liveRecord.mode) : null;
+  const info = describeCamelot(liveCamelot || chip.dataset.camelot);
+  const isEditableKeyless = !info && chip.dataset?.crateEditable === 'true' && Boolean(trackId);
+  if (!info && !isEditableKeyless) return;
 
   clearTimeout(closeTimer);
   if (stopAutoUpdate) {
@@ -402,11 +617,16 @@ function open(chip) {
     activeChip.removeAttribute('aria-expanded');
   }
   activeChip = chip;
-  render(info, {
-    tempo: Number(chip.dataset.crateTempo),
-    source: chip.dataset.crateSource || 'audio-features',
+  const meta = {
+    tempo: liveRecord?.tempo ?? Number(chip.dataset.crateTempo),
+    source: liveRecord?.source || chip.dataset.crateSource || 'audio-features',
     uri: chip.dataset.crateUri || '',
-  });
+  };
+  if (info) {
+    render(info, meta);
+  } else {
+    renderKeylessEditor(meta);
+  }
   popover.hidden = false;
   if (typeof getComputedStyle === 'function' && typeof ResizeObserver === 'function') {
     stopAutoUpdate = autoUpdate(chip, popover, () => position());
@@ -461,7 +681,10 @@ function keepOpen() {
 function chipFromEvent(event) {
   const target = event.target;
   if (!(target instanceof Element)) return null;
-  return target.closest('[data-camelot]');
+  return (
+    target.closest('[data-camelot]') ||
+    ((target as HTMLElement).dataset?.crateEditable === 'true' ? target : null)
+  );
 }
 
 export function initKeyPopover() {
@@ -582,6 +805,24 @@ export function initKeyPopover() {
   );
 
   window.addEventListener('blur', () => close(), { signal });
+
+  document.addEventListener(
+    'click',
+    (event) => {
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      const keylessChip =
+        (target as HTMLElement).dataset?.crateEditable === 'true'
+          ? target
+          : target.closest?.('.crate-chip[data-crate-editable="true"]');
+      if (keylessChip) {
+        event.preventDefault();
+        event.stopPropagation();
+        open(keylessChip);
+      }
+    },
+    { capture: true, signal },
+  );
 
   return disposeKeyPopover;
 }

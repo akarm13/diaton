@@ -51,6 +51,9 @@ await esbuild.build({
   format: 'iife',
   target: 'es2022',
   loader: { '.css': 'text' },
+  inject: [join(root, 'src', 'ui', 'jsx.ts')],
+  jsxFactory: '__diatonH',
+  jsxFragment: '__diatonFrag',
   logLevel: 'warning',
 });
 

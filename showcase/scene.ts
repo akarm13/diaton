@@ -8,13 +8,13 @@ import { initStyles } from '../src/ui/styles.ts';
 import { renderCell } from '../src/tracklist/column.ts';
 import { initKeyPopover } from '../src/ui/popover.ts';
 import { setFilter } from '../src/tracklist/filter.ts';
-import { openSetBuilder } from '../src/setbuilder/builder.ts';
+import { openSetBuilder } from '../src/setbuilder/builder.tsx';
 import { mountNowPlaying, updateNowPlayingWidget } from '../src/player/nowPlaying.ts';
 import { createChip } from '../src/ui/chip.ts';
 import { CACHE_SCHEMA_VERSION, trackDb } from '../src/data/trackCache.ts';
 import { camelotFromKey, keyName } from '../src/music/theory.ts';
 import { MARK_SVG } from '../src/ui/icon.ts';
-import { openSettings } from '../src/ui/settings.ts';
+import { openSettings } from '../src/ui/settings.tsx';
 import { VERSION } from '../src/version.ts';
 
 function h(tag: string, className = '', text?: string) {

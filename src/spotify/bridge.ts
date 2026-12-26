@@ -448,13 +448,13 @@ export async function testBridge({
       insecure: isInsecureEndpoint(cleanEndpoint),
       payload,
     };
-  } catch (error) {
+  } catch (error: any) {
     return {
       ok: false,
       error:
         error?.name === 'AbortError' || error?.name === 'TimeoutError'
           ? `${HostNoun(cleanEndpoint)} did not answer in time.`
-          : `Could not reach ${hostNoun(cleanEndpoint)}: ${error.message}`,
+          : `Could not reach ${hostNoun(cleanEndpoint)}: ${error?.message || String(error)}`,
       payload: null,
     };
   } finally {

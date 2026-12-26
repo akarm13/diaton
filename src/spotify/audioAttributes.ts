@@ -161,7 +161,7 @@ export async function getAudioAttributesDetailed(ids, { signal }: any = {}) {
         { signal },
       );
       entries.push(...decodeAudioAttributes(buf));
-    } catch (error) {
+    } catch (error: any) {
       for (const id of chunk) failedIds.add(id);
       // A skipped request during a rate limit is expected, and would log once per scroll batch.
       if (error?.name !== 'AbortError' && error?.code !== 'RATE_LIMITED') {

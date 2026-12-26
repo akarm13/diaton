@@ -44,6 +44,24 @@ function installBundle() {
   console.log(`Installed -> ${target}`);
 }
 
+const cssMinifyPlugin = {
+  name: 'diaton-css-text',
+  setup(build) {
+    build.onLoad({ filter: /\.css$/ }, async (loadArgs) => {
+      const raw = readFileSync(loadArgs.path, 'utf8');
+      if (!minify) {
+        return { contents: raw, loader: 'text' };
+      }
+      const { code } = await esbuild.transform(raw, {
+        loader: 'css',
+        minify: true,
+        target: ['chrome120'],
+      });
+      return { contents: code.trim(), loader: 'text' };
+    });
+  },
+};
+
 const buildOptions = {
   entryPoints: [join(root, 'src', 'index.ts')],
   outfile,
@@ -53,17 +71,16 @@ const buildOptions = {
   target: ['es2022', 'chrome120'],
   minify,
   sourcemap: !minify,
-  loader: {
-    '.css': 'text',
-  },
-  // Ready for Spicetify.React JSX components with zero extra runtime bytes.
-  jsxFactory: 'Spicetify.React.createElement',
-  jsxFragment: 'Spicetify.React.Fragment',
+  // Compact lazy JSX helpers for Spicetify.React with zero extra runtime dependencies.
+  inject: [join(root, 'src', 'ui', 'jsx.ts')],
+  jsxFactory: '__diatonH',
+  jsxFragment: '__diatonFrag',
   banner: {
     js: `/* Diaton v${pkg.version} — https://github.com/akarm13/diaton | MIT */`,
   },
   logLevel: 'info',
   plugins: [
+    cssMinifyPlugin,
     {
       name: 'diaton-post-build',
       setup(build) {

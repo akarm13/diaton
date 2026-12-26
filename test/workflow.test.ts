@@ -1,5 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { Window } from 'happy-dom';
+
+const bootWin = new Window({ url: 'https://xpui.app.spotify.com/' });
+const prevBootWin = globalThis.window;
+const prevBootDoc = globalThis.document;
+globalThis.window = bootWin as any;
+globalThis.document = bootWin.document as any;
+const React = await import('react');
+const { act } = React;
+const { createPortal } = await import('react-dom');
+const { createRoot } = await import('react-dom/client');
+globalThis.window = prevBootWin;
+globalThis.document = prevBootDoc;
 
 const { CONFIG, DEFAULTS } = await import('../src/config.ts');
 const { idb, trackDb } = await import('../src/data/trackCache.ts');
@@ -10,8 +23,13 @@ const { buildTrackMetadata, chooseCandidate, deliver, describeAudio, downloadTra
 const { disposeDownloadProgress, enqueueDownloadBatch, getDownloadProgress } =
   await import('../src/download/progress.ts');
 const { closeDrawer, isDrawerOpen, openDrawer } = await import('../src/setbuilder/drawer.ts');
-const { createBuilderSession, formatPitchDelta, openSetBuilder, registerSetBuilderMenu } =
-  await import('../src/setbuilder/builder.ts');
+const {
+  clearBuilderSourceState,
+  createBuilderSession,
+  formatPitchDelta,
+  openSetBuilder,
+  registerSetBuilderMenu,
+} = await import('../src/setbuilder/builder.tsx');
 const {
   ARC_PRESETS,
   createPlannerSession,
@@ -276,6 +294,7 @@ function installGlobals(t, overrides = {}) {
   t.after(() => {
     closeDrawer();
     clearContextCache();
+    clearBuilderSourceState();
     globalThis.document = prev.document;
     globalThis.window = prev.window;
     globalThis.Spicetify = prev.Spicetify;
@@ -292,6 +311,98 @@ function installGlobals(t, overrides = {}) {
   });
 
   return shim;
+}
+
+function installReactGlobals(t, overrides: any = {}) {
+  const prev = {
+    document: globalThis.document,
+    window: globalThis.window,
+    HTMLElement: globalThis.HTMLElement,
+    HTMLInputElement: globalThis.HTMLInputElement,
+    HTMLButtonElement: globalThis.HTMLButtonElement,
+    Element: globalThis.Element,
+    Node: globalThis.Node,
+    Event: globalThis.Event,
+    CustomEvent: globalThis.CustomEvent,
+    MouseEvent: globalThis.MouseEvent,
+    KeyboardEvent: globalThis.KeyboardEvent,
+    FocusEvent: globalThis.FocusEvent,
+    Spicetify: globalThis.Spicetify,
+    navigator: globalThis.navigator,
+    fetch: globalThis.fetch,
+    IS_REACT_ACT_ENVIRONMENT: (globalThis as any).IS_REACT_ACT_ENVIRONMENT,
+  };
+  const prevConfig = { ...CONFIG };
+
+  const win = new Window({ url: 'https://xpui.app.spotify.com/' });
+  Object.assign(globalThis, {
+    window: win,
+    document: win.document,
+    HTMLElement: win.HTMLElement,
+    HTMLInputElement: win.HTMLInputElement,
+    HTMLButtonElement: win.HTMLButtonElement,
+    Element: win.Element,
+    Node: win.Node,
+    Event: win.Event,
+    CustomEvent: win.CustomEvent,
+    MouseEvent: win.MouseEvent,
+    KeyboardEvent: win.KeyboardEvent,
+    FocusEvent: win.FocusEvent,
+    IS_REACT_ACT_ENVIRONMENT: true,
+  });
+
+  if (overrides.Spicetify) {
+    overrides.Spicetify.React = overrides.Spicetify.React ?? React;
+    overrides.Spicetify.ReactDOM = overrides.Spicetify.ReactDOM ?? { createRoot, createPortal };
+    globalThis.Spicetify = overrides.Spicetify;
+  } else {
+    globalThis.Spicetify = {
+      React,
+      ReactDOM: { createRoot, createPortal },
+    };
+  }
+
+  if (overrides.navigator !== undefined) {
+    Object.defineProperty(globalThis, 'navigator', {
+      value: overrides.navigator,
+      configurable: true,
+      writable: true,
+    });
+  }
+
+  t.after(() => {
+    act(() => {
+      closeDrawer();
+    });
+    clearContextCache();
+    clearBuilderSourceState();
+    Object.assign(globalThis, {
+      document: prev.document,
+      window: prev.window,
+      HTMLElement: prev.HTMLElement,
+      HTMLInputElement: prev.HTMLInputElement,
+      HTMLButtonElement: prev.HTMLButtonElement,
+      Element: prev.Element,
+      Node: prev.Node,
+      Event: prev.Event,
+      CustomEvent: prev.CustomEvent,
+      MouseEvent: prev.MouseEvent,
+      KeyboardEvent: prev.KeyboardEvent,
+      FocusEvent: prev.FocusEvent,
+      Spicetify: prev.Spicetify,
+      fetch: prev.fetch,
+      IS_REACT_ACT_ENVIRONMENT: prev.IS_REACT_ACT_ENVIRONMENT,
+    });
+    Object.defineProperty(globalThis, 'navigator', {
+      value: prev.navigator,
+      configurable: true,
+      writable: true,
+    });
+    for (const key of Object.keys(CONFIG)) delete CONFIG[key];
+    Object.assign(CONFIG, DEFAULTS, prevConfig);
+  });
+
+  return { win, document: win.document };
 }
 
 // --- 1. folder.ts tests -----------------------------------------------------
@@ -1032,7 +1143,7 @@ test('builder.ts: Undo takes the track Add queued back out of the queue, and foc
       },
     },
   };
-  const { document } = installGlobals(t, { Spicetify });
+  const { document } = installReactGlobals(t, { Spicetify });
   t.after(() => {
     delete trackDb.u1;
     delete trackDb.u2;
@@ -1043,33 +1154,46 @@ test('builder.ts: Undo takes the track Add queued back out of the queue, and foc
   trackDb.u3 = { v: 3, source: 'audio-features', key: 4, mode: 0, tempo: 126, energy: 60 };
 
   const byKey = (key) =>
-    document.querySelectorAll('[data-crate-focus]').find((n) => n.dataset.crateFocus === key);
+    Array.from(document.querySelectorAll<HTMLElement>('[data-crate-focus]')).find(
+      (n) => n.dataset.crateFocus === key,
+    );
   const drawerRoot = () => document.querySelector('.crate-drawer');
-  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+  const settle = () =>
+    act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
 
-  await openSetBuilder('spotify:track:u1');
+  await act(async () => {
+    await openSetBuilder('spotify:track:u1');
+  });
   assert.equal(document.activeElement, drawerRoot());
-  assert.equal(byKey('undo').disabled, true);
+  assert.equal((byKey('undo') as HTMLButtonElement).disabled, true);
 
-  // An energy pill re-renders the drawer; focus lands on the same pill, not on <body>.
-  const pill = byKey('bias:build');
+  // An energy pill updates via React reconciliation in-place: DOM identity and focus survive intact.
+  const pill = byKey('bias:build')!;
   pill.focus();
-  pill.click();
-  assert.notEqual(byKey('bias:build'), pill);
+  await act(async () => {
+    pill.click();
+  });
+  assert.equal(byKey('bias:build'), pill);
   assert.equal(document.activeElement, byKey('bias:build'));
-  assert.equal(byKey('bias:build').getAttribute('aria-pressed'), 'true');
+  assert.equal(byKey('bias:build')!.getAttribute('aria-pressed'), 'true');
 
   // Add queues the track. Its Add button is gone afterwards, so focus falls back to the drawer.
-  const add = byKey('add:spotify:track:u2');
+  const add = byKey('add:spotify:track:u2')!;
   add.focus();
-  add.click();
+  await act(async () => {
+    add.click();
+  });
   await settle();
   assert.deepEqual(queued, [[{ uri: 'spotify:track:u2' }]]);
   assert.equal(document.activeElement, drawerRoot());
 
   // Undo pops the trail AND removes exactly that track from Spotify's queue.
-  byKey('undo').focus();
-  byKey('undo').click();
+  byKey('undo')!.focus();
+  await act(async () => {
+    byKey('undo')!.click();
+  });
   await settle();
   assert.deepEqual(removed, [[{ uri: 'spotify:track:u2' }]]);
   assert.ok(byKey('add:spotify:track:u2'), 'the track is a suggestion again');
@@ -1084,8 +1208,12 @@ test('builder.ts: Undo takes the track Add queued back out of the queue, and foc
         resolve();
       };
     });
-  byKey('add:spotify:track:u3').click();
-  byKey('undo').click();
+  await act(async () => {
+    byKey('add:spotify:track:u3')!.click();
+  });
+  await act(async () => {
+    byKey('undo')!.click();
+  });
   await settle();
   assert.equal(removed.length, 1, 'nothing is removed before it has been queued');
   finishAdd();
@@ -1096,9 +1224,13 @@ test('builder.ts: Undo takes the track Add queued back out of the queue, and foc
   Spicetify.Platform.PlayerAPI.addToQueue = async () => {
     throw new Error('offline');
   };
-  byKey('add:spotify:track:u2').click();
+  await act(async () => {
+    byKey('add:spotify:track:u2')!.click();
+  });
   await settle();
-  byKey('undo').click();
+  await act(async () => {
+    byKey('undo')!.click();
+  });
   await settle();
   assert.equal(removed.length, 2);
   notifications.length = 0;
@@ -1108,11 +1240,15 @@ test('builder.ts: Undo takes the track Add queued back out of the queue, and foc
     queued.push(items);
   };
   delete Spicetify.removeFromQueue;
-  byKey('add:spotify:track:u2').click();
+  await act(async () => {
+    byKey('add:spotify:track:u2')!.click();
+  });
   await settle();
-  byKey('undo').click();
+  await act(async () => {
+    byKey('undo')!.click();
+  });
   await settle();
-  assert.equal(byKey('undo').disabled, true);
+  assert.equal((byKey('undo') as HTMLButtonElement).disabled, true);
   assert.equal(notifications.length, 1);
   assert.equal(notifications[0].isError, true);
   assert.match(notifications[0].msg, /still queued/);
@@ -1802,7 +1938,7 @@ test('builder.ts: another source is loaded only on request, with progress, a wor
       },
     },
   };
-  const { document } = installGlobals(t, { Spicetify });
+  const { win, document } = installReactGlobals(t, { Spicetify });
   const { clearAllCache } = await import('../src/data/trackCache.ts');
   const { resetMetadataState } = await import('../src/spotify/metadata.ts');
   const warn = console.warn;
@@ -1842,38 +1978,51 @@ test('builder.ts: another source is loaded only on request, with progress, a wor
   };
 
   const byKey = (key) =>
-    document.querySelectorAll('[data-crate-focus]').find((n) => n.dataset.crateFocus === key);
+    Array.from(document.querySelectorAll<HTMLElement>('[data-crate-focus]')).find(
+      (n) => n.dataset.crateFocus === key,
+    ) as any;
   const addRows = () =>
-    document
-      .querySelectorAll('[data-crate-focus]')
-      .map((n) => n.dataset.crateFocus)
+    Array.from(document.querySelectorAll<HTMLElement>('[data-crate-focus]'))
+      .map((n) => n.dataset.crateFocus!)
       .filter((key) => key.startsWith('add:'));
-  const notes = () => document.querySelectorAll('.crate-source__note').map((n) => n.textContent);
-  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+  const notes = () =>
+    Array.from(document.querySelectorAll('.crate-source__note')).map((n) => n.textContent);
+  const settle = () =>
+    act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
   const until = async (check) => {
-    for (let i = 0; i < 400 && !check(); i += 1) await new Promise((r) => setTimeout(r, 5));
+    for (let i = 0; i < 400 && !check(); i += 1) {
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 5));
+      });
+    }
     assert.ok(check(), 'timed out waiting for the panel');
   };
   const openSourceOptions = () => {
     const trigger = byKey('source');
     trigger.click();
-    const opts = document
-      .querySelectorAll('.crate-dropdown__option')
-      .map((o) => [o.dataset.value, o.querySelector('.crate-dropdown__option-label').textContent]);
+    const opts = Array.from(document.querySelectorAll<HTMLElement>('.crate-dropdown__option')).map(
+      (o) => [o.dataset.value, o.querySelector('.crate-dropdown__option-label')!.textContent],
+    );
     trigger.click(); // close again
     return opts;
   };
-  const choose = (uri) => {
-    const trigger = byKey('source');
-    trigger.click();
-    const opt = document
-      .querySelectorAll('.crate-dropdown__option')
-      .find((o) => o.dataset.value === uri);
-    assert.ok(opt, `expected dropdown option ${uri}`);
-    opt.click();
+  const choose = async (uri) => {
+    await act(async () => {
+      const trigger = byKey('source');
+      trigger.click();
+      const opt = Array.from(
+        document.querySelectorAll<HTMLElement>('.crate-dropdown__option'),
+      ).find((o) => o.dataset.value === uri);
+      assert.ok(opt, `expected dropdown option ${uri}`);
+      opt.click();
+    });
   };
 
-  await openSetBuilder('spotify:track:u1');
+  await act(async () => {
+    await openSetBuilder('spotify:track:u1');
+  });
   await settle();
 
   // The custom dark dropdown lists this list and the user's playlists, folders opened. This client
@@ -1891,12 +2040,12 @@ test('builder.ts: another source is loaded only on request, with progress, a wor
 
   // Picking a source loads nothing: it offers Load, and says what loading will do.
   const listedBefore = listing.length;
-  choose('spotify:playlist:big');
+  await choose('spotify:playlist:big');
   assert.equal(listing.length, listedBefore, 'choosing is not loading');
   assert.equal(byKey('source').value, 'spotify:playlist:big');
   assert.ok(byKey('source-load'));
   assert.match(
-    document.querySelector('.crate-source__line').textContent,
+    document.querySelector('.crate-source__line')!.textContent || '',
     /up to the 2,000 most recently added/,
   );
   assert.deepEqual(addRows(), ['add:spotify:track:u2', 'add:spotify:track:u3'], 'still this list');
@@ -1904,14 +2053,18 @@ test('builder.ts: another source is loaded only on request, with progress, a wor
   // Load, then Cancel while the list is being read: back on this list, nothing switched.
   gate = makeGate();
   byKey('source-load').focus();
-  byKey('source-load').click();
+  await act(async () => {
+    byKey('source-load').click();
+  });
   assert.equal(byKey('source-load'), undefined);
   assert.ok(byKey('source-cancel'));
   assert.match(
-    document.querySelector('.crate-source__line').textContent,
+    document.querySelector('.crate-source__line')!.textContent || '',
     /Reading the track list…/,
   );
-  byKey('source-cancel').click();
+  await act(async () => {
+    byKey('source-cancel').click();
+  });
   assert.equal(byKey('source-cancel'), undefined);
   assert.equal(byKey('source').value, 'this-list');
   gate.open();
@@ -1923,16 +2076,18 @@ test('builder.ts: another source is loaded only on request, with progress, a wor
 
   // Load again and hold the key data: progress is shown as a count, with Cancel beside it.
   batchGate = makeGate();
-  choose('spotify:playlist:big');
-  byKey('source-load').click();
+  await choose('spotify:playlist:big');
+  await act(async () => {
+    byKey('source-load').click();
+  });
   await until(() => batches === 1);
   assert.match(
-    document.querySelector('.crate-source__line').textContent,
+    document.querySelector('.crate-source__line')!.textContent || '',
     /Loading key and BPM… 0 \/ 29/,
   );
   assert.ok(byKey('source-cancel'));
   // Picking another source mid-load abandons this one.
-  choose('spotify:playlist:huge');
+  await choose('spotify:playlist:huge');
   assert.equal(byKey('source-cancel'), undefined);
   assert.ok(byKey('source-load'));
   batchGate.open();
@@ -1946,46 +2101,58 @@ test('builder.ts: another source is loaded only on request, with progress, a wor
   );
 
   // A load that runs to the end switches the suggestions over (all 29 fit in the 50-row window).
-  choose('spotify:playlist:big');
-  byKey('source-load').click();
+  await choose('spotify:playlist:big');
+  await act(async () => {
+    byKey('source-load').click();
+  });
   await until(() => addRows().length === 29);
   assert.equal(byKey('source').value, 'spotify:playlist:big');
   assert.equal(byKey('source-load'), undefined);
   assert.ok(addRows().every((key) => key.startsWith('add:spotify:track:b')));
-  const label = document.querySelectorAll('.crate-drawer__label').map((n) => n.textContent);
+  const label = Array.from(document.querySelectorAll('.crate-drawer__label')).map(
+    (n) => n.textContent,
+  );
   assert.ok(label.includes('Suggestions · 29'), label.join(' | '));
   // No manual "Show X more" button: lists fit naturally and large lists auto-load on scroll.
   assert.equal(byKey('more'), undefined);
   // The anchor is in that playlist and already in the set: never suggested, whatever the source.
   assert.ok(!addRows().includes('add:spotify:track:u1'));
   // Inline suggestion filter narrows visible matches without re-loading.
-  const filterInput = byKey('suggest-filter');
+  const filterInput = byKey('suggest-filter') as HTMLInputElement;
   assert.ok(filterInput);
-  filterInput.value = 'Big 5';
-  filterInput.dispatchEvent({ type: 'input' });
+  await act(async () => {
+    filterInput.value = 'Big 5';
+    filterInput.dispatchEvent(new win.Event('input', { bubbles: true }) as any);
+  });
   assert.deepEqual(addRows(), ['add:spotify:track:b5']);
-  filterInput.value = '';
-  filterInput.dispatchEvent({ type: 'input' });
+  await act(async () => {
+    filterInput.value = '';
+    filterInput.dispatchEvent(new win.Event('input', { bubbles: true }) as any);
+  });
   assert.equal(addRows().length, 29);
   // Nor is a track added from it, once added.
-  byKey('add:spotify:track:b0').click();
+  await act(async () => {
+    byKey('add:spotify:track:b0').click();
+  });
   await settle();
   assert.ok(!addRows().includes('add:spotify:track:b0'));
   assert.equal(addRows().length, 28);
 
   // Going back to a source already loaded is immediate, with no second load.
   const listedNow = listing.length;
-  choose('this-list');
+  await choose('this-list');
   assert.deepEqual(addRows(), ['add:spotify:track:u2', 'add:spotify:track:u3']);
-  choose('spotify:playlist:big');
+  await choose('spotify:playlist:big');
   assert.equal(byKey('source-load'), undefined);
   assert.equal(addRows().length, 28);
   assert.equal(listing.length, listedNow);
 
   // A source over the cap loads its most recent 2,000, opens the first 50, and offers scroll-load.
-  choose('spotify:playlist:huge');
-  byKey('source-load').click();
-  await until(() => notes().some((note) => /most recently added/.test(note)));
+  await choose('spotify:playlist:huge');
+  await act(async () => {
+    byKey('source-load').click();
+  });
+  await until(() => notes().some((note) => /most recently added/.test(note || '')));
   assert.ok(
     notes().includes('Only the 2,000 most recently added of 2,100 tracks are loaded.'),
     notes().join(' | '),
@@ -2000,9 +2167,11 @@ test('builder.ts: another source is loaded only on request, with progress, a wor
   assert.ok(document.querySelector('.crate-builder__sentinel'));
 
   // A source that fails to load says so and leaves the suggestions where they were.
-  choose('spotify:playlist:broken');
-  byKey('source-load').click();
-  await until(() => notes().some((note) => /Could not load/.test(note)));
+  await choose('spotify:playlist:broken');
+  await act(async () => {
+    byKey('source-load').click();
+  });
+  await until(() => notes().some((note) => /Could not load/.test(note || '')));
   assert.ok(
     notes().includes('Could not load Broken one: boom. Still suggesting from Huge one.'),
     notes().join(' | '),
@@ -2013,19 +2182,27 @@ test('builder.ts: another source is loaded only on request, with progress, a wor
   // Closing the drawer mid-load stops it: nothing lands afterwards and nothing is reported.
   clearContextCache();
   gate = makeGate();
-  choose('spotify:playlist:big');
+  await choose('spotify:playlist:big');
   // Loaded once already in this session, so it switches straight back without a request.
   assert.equal(byKey('source-load'), undefined);
-  closeDrawer();
+  await act(async () => {
+    closeDrawer();
+  });
   gate.open();
   gate = null;
 
-  await openSetBuilder('spotify:track:u1');
+  await act(async () => {
+    await openSetBuilder('spotify:track:u1');
+  });
   await settle();
   gate = makeGate();
-  choose('spotify:playlist:big');
-  byKey('source-load').click();
-  closeDrawer();
+  await choose('spotify:playlist:big');
+  await act(async () => {
+    byKey('source-load').click();
+  });
+  await act(async () => {
+    closeDrawer();
+  });
   gate.open();
   gate = null;
   await settle();
@@ -2035,7 +2212,7 @@ test('builder.ts: another source is loaded only on request, with progress, a wor
 });
 
 test('builder.ts: with no playlist or library API the builder stays on this list and says why', async (t) => {
-  const { document } = installGlobals(t, {
+  const { document } = installReactGlobals(t, {
     Spicetify: {
       showNotification: () => {},
       Platform: {
@@ -2059,28 +2236,32 @@ test('builder.ts: with no playlist or library API the builder stays on this list
   trackDb.u1 = { v: 3, source: 'audio-features', key: 9, mode: 0, tempo: 124, energy: 50 };
   trackDb.u2 = { v: 3, source: 'audio-features', key: 9, mode: 0, tempo: 125, energy: 55 };
 
-  await openSetBuilder('spotify:track:u1');
-  await new Promise((resolve) => setTimeout(resolve, 0));
+  await act(async () => {
+    await openSetBuilder('spotify:track:u1');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
 
-  const sourceBtn = document
-    .querySelectorAll('[data-crate-focus]')
-    .find((n) => n.dataset.crateFocus === 'source');
+  const sourceBtn = Array.from(document.querySelectorAll<HTMLElement>('[data-crate-focus]')).find(
+    (n) => n.dataset.crateFocus === 'source',
+  )!;
   sourceBtn.click();
   assert.deepEqual(
-    document.querySelectorAll('.crate-dropdown__option-label').map((o) => o.textContent),
+    Array.from(document.querySelectorAll('.crate-dropdown__option-label')).map(
+      (o) => o.textContent,
+    ),
     ['This list'],
   );
   sourceBtn.click();
   assert.deepEqual(
-    document.querySelectorAll('.crate-source__note').map((n) => n.textContent),
+    Array.from(document.querySelectorAll('.crate-source__note')).map((n) => n.textContent),
     [
       'This Spotify client cannot list Liked Songs or your playlists, so suggestions come from this list.',
     ],
   );
   assert.ok(
-    document
-      .querySelectorAll('[data-crate-focus]')
-      .some((n) => n.dataset.crateFocus === 'add:spotify:track:u2'),
+    Array.from(document.querySelectorAll<HTMLElement>('[data-crate-focus]')).some(
+      (n) => n.dataset.crateFocus === 'add:spotify:track:u2',
+    ),
   );
 });
 
@@ -2712,8 +2893,11 @@ test('setlist.ts: drawer-open download progress syncs footer status, hides pill,
 });
 
 test('builder.ts: openSetBuilder uses wrapping footer, syncs download progress, and supports Cancel', async (t) => {
-  const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
-  const { document } = installGlobals(t, {
+  const settle = () =>
+    act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+  const { document } = installReactGlobals(t, {
     Spicetify: {
       showNotification: () => {},
       Platform: {
@@ -2733,7 +2917,9 @@ test('builder.ts: openSetBuilder uses wrapping footer, syncs download progress, 
     },
   });
   t.after(() => {
-    closeDrawer();
+    act(() => {
+      closeDrawer();
+    });
     disposeDownloadProgress();
     delete trackDb.bd1;
     delete trackDb.bd2;
@@ -2757,7 +2943,9 @@ test('builder.ts: openSetBuilder uses wrapping footer, syncs download progress, 
   );
   await settle();
 
-  await openSetBuilder('spotify:track:bd1');
+  await act(async () => {
+    await openSetBuilder('spotify:track:bd1');
+  });
   assert.equal(getDownloadProgress().drawerOpen, true);
   assert.ok(
     document.querySelector('.crate-plan__foot'),
@@ -2765,18 +2953,22 @@ test('builder.ts: openSetBuilder uses wrapping footer, syncs download progress, 
   );
   const footerStatus = document.querySelector('.crate-plan__dl-status');
   assert.ok(footerStatus, 'Set Builder should render inline download progress bar');
-  assert.match(footerStatus.textContent, /Downloading 1 of 2 \(2 left\)/);
+  assert.match(footerStatus!.textContent || '', /Downloading 1 of 2 \(2 left\)/);
 
-  const cancelBtn = document
-    .querySelectorAll('[data-crate-focus]')
-    .find((n) => n.dataset.crateFocus === 'download-cancel');
+  const cancelBtn = Array.from(document.querySelectorAll<HTMLElement>('[data-crate-focus]')).find(
+    (n) => n.dataset.crateFocus === 'download-cancel',
+  )!;
   assert.ok(cancelBtn);
-  cancelBtn.click();
+  await act(async () => {
+    cancelBtn.click();
+  });
   const result = await batchPromise;
   assert.equal(result.cancelled, 2);
   assert.equal(getDownloadProgress().active, false);
 
-  closeDrawer();
+  await act(async () => {
+    closeDrawer();
+  });
   assert.equal(getDownloadProgress().drawerOpen, false);
 });
 
@@ -2801,14 +2993,20 @@ test('drawer.ts preserves scrollTop across setBody rebuilds and builder removeAt
     energy: 70,
   });
   const session = createBuilderSession(mk('seed'), [mk('seed'), mk('t2'), mk('t3')]);
+  assert.equal(session.removeAt(0), null, 'sole remaining track cannot be removed');
   session.pick(mk('t2'));
   session.pick(mk('t3'));
   assert.equal(session.getPicked().length, 3);
-  assert.equal(session.removeAt(0), null, 'seed track cannot be removed');
   const removed = session.removeAt(1);
   assert.equal(removed?.id, 't2');
   assert.deepEqual(
     session.getPicked().map((x) => x.id),
     ['seed', 't3'],
+  );
+  const removedSeed = session.removeAt(0);
+  assert.equal(removedSeed?.id, 'seed', 'opener can be removed once 2+ tracks exist');
+  assert.deepEqual(
+    session.getPicked().map((x) => x.id),
+    ['t3'],
   );
 });

@@ -673,3 +673,133 @@ export async function clearAllCache() {
     }
   }
 }
+
+function isValidKeyPair(key: any, mode: any): boolean {
+  return Number.isInteger(key) && key >= 0 && key <= 11 && (mode === 0 || mode === 1);
+}
+
+/**
+ * Save a user-specified Key and/or BPM override for `id`, preserving Spotify's original reading in
+ * `autoKey`/`autoMode`/`autoTempo` so `clearTrackManualOverride` can restore it cleanly.
+ */
+export async function setTrackManualOverride(
+  id: string,
+  {
+    key = undefined,
+    mode = undefined,
+    tempo = undefined,
+  }: { key?: number | null; mode?: number | null; tempo?: number | null } = {},
+) {
+  if (!id) return null;
+  const existing = trackDb[id] ?? getNegativeMiss(id);
+  const prev = existing && !isNegativeMiss(existing) ? existing : null;
+
+  const next: Record<string, any> = prev
+    ? { ...prev, v: CACHE_SCHEMA_VERSION }
+    : {
+        v: CACHE_SCHEMA_VERSION,
+        source: 'user',
+        fetchedAt: Date.now(),
+        key: -1,
+        mode: -1,
+        tempo: null,
+        energy: null,
+        danceability: null,
+        acousticness: null,
+        instrumentalness: null,
+        liveness: null,
+        loudness: null,
+        speechiness: null,
+        valence: null,
+        time_signature: null,
+        popularity: existing?.popularity,
+        release_date: existing?.release_date ?? '',
+        isrc: existing?.isrc ?? null,
+        duration_ms: existing?.duration_ms ?? null,
+      };
+
+  if (key !== undefined && mode !== undefined && isValidKeyPair(key, mode)) {
+    if (prev && prev.keySource !== 'user' && !('autoKey' in next)) {
+      next.autoKey = prev.key;
+      next.autoMode = prev.mode;
+      next.autoKeySource = prev.keySource ?? null;
+    }
+    next.key = key;
+    next.mode = mode;
+    next.keySource = 'user';
+  }
+
+  if (tempo !== undefined) {
+    const cleanTempo =
+      tempo != null && Number.isFinite(Number(tempo))
+        ? roundTempo(Math.min(300, Math.max(30, Number(tempo))))
+        : null;
+    if (cleanTempo != null) {
+      if (prev && prev.tempoSource !== 'user' && !('autoTempo' in next)) {
+        next.autoTempo = prev.tempo ?? null;
+        next.autoTempoSource = prev.tempoSource ?? null;
+      }
+      next.tempo = cleanTempo;
+      next.tempoSource = 'user';
+    }
+  }
+
+  next.manualOverride = next.keySource === 'user' || next.tempoSource === 'user';
+  if (!next.source || next.source === 'none') {
+    next.source = 'user';
+  }
+
+  clearNegativeMiss(id);
+  trackDb[id] = next;
+  await idb.setMany([{ id, val: next }]);
+  return next;
+}
+
+/**
+ * Remove any user Key/BPM override on `id`, restoring Spotify's original analysis if one existed.
+ */
+export async function clearTrackManualOverride(id: string) {
+  if (!id) return null;
+  const prev = trackDb[id];
+  if (!prev || (!prev.manualOverride && prev.keySource !== 'user' && prev.tempoSource !== 'user')) {
+    return prev ?? null;
+  }
+
+  const restored: Record<string, any> = { ...prev };
+  if (restored.keySource === 'user') {
+    restored.key = isValidKeyPair(restored.autoKey, restored.autoMode) ? restored.autoKey : -1;
+    restored.mode = isValidKeyPair(restored.autoKey, restored.autoMode) ? restored.autoMode : -1;
+    if (restored.autoKeySource) restored.keySource = restored.autoKeySource;
+    else delete restored.keySource;
+  }
+  if (restored.tempoSource === 'user') {
+    restored.tempo = roundTempo(restored.autoTempo);
+    if (restored.autoTempoSource) restored.tempoSource = restored.autoTempoSource;
+    else delete restored.tempoSource;
+  }
+
+  delete restored.autoKey;
+  delete restored.autoMode;
+  delete restored.autoKeySource;
+  delete restored.autoTempo;
+  delete restored.autoTempoSource;
+  delete restored.manualOverride;
+
+  const hasKey = isValidKeyPair(restored.key, restored.mode);
+  const hasTempo = typeof restored.tempo === 'number' && restored.tempo > 0;
+  if (!hasKey && !hasTempo) {
+    delete trackDb[id];
+    await idb.deleteMany([id]);
+    return null;
+  }
+
+  if (restored.source === 'user') {
+    restored.source =
+      restored.keySource === 'attributes' || restored.tempoSource === 'attributes'
+        ? 'audio-attributes-v2'
+        : 'audio-features';
+  }
+  trackDb[id] = restored;
+  await idb.setMany([{ id, val: restored }]);
+  return restored;
+}

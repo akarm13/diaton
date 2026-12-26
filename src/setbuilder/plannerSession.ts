@@ -1,6 +1,7 @@
 import { arcIcon } from '../ui/icons.ts';
 import {
   estimateSetDurationMs,
+  findBridgeCandidates,
   fixedSlots,
   orderSet,
   scoreSeams,
@@ -126,7 +127,7 @@ export function createPlannerSession(
   let excludedUris = new Set();
   let pinnedStart = startUri && pool.some((t) => t.uri === startUri) ? startUri : null;
   let pinnedEnd = null;
-  const locked = new Set();
+  const locked = new Set<string>();
   let manual = false;
   let order = [];
   let subsetExcludedCount = 0;
@@ -356,6 +357,71 @@ export function createPlannerSession(
       excludedUris = new Set(state.excludableUris);
       if (manual) layOut(order.filter((t) => !isHeld(t.uri) && !excludedUris.has(t.uri)));
       else sequence();
+      return snapshot();
+    },
+    suggestBridges(seamIndex, extraCandidates: any[] = [], limit = 3) {
+      const fromTrack = order[seamIndex - 1];
+      const toTrack = order[seamIndex];
+      if (!fromTrack || !toTrack) return [];
+      const heldUris = new Set<string>(locked);
+      if (pinnedStart) heldUris.add(pinnedStart);
+      if (pinnedEnd) heldUris.add(pinnedEnd);
+      const combinedPool = [...pool, ...(Array.isArray(extraCandidates) ? extraCandidates : [])];
+      return findBridgeCandidates(fromTrack, toTrack, combinedPool, { heldUris, limit });
+    },
+    bridgeSeam(seamIndex, bridgeTrack) {
+      if (!bridgeTrack?.uri || seamIndex < 1 || seamIndex > order.length) return state;
+      if (isHeld(bridgeTrack.uri)) return state;
+      const fromUri = order[seamIndex - 1]?.uri;
+      const toUri = order[seamIndex]?.uri;
+      if (!fromUri || !toUri || bridgeTrack.uri === fromUri || bridgeTrack.uri === toUri) {
+        return state;
+      }
+      if (!pool.some((t) => t.uri === bridgeTrack.uri)) {
+        pool.push(bridgeTrack);
+      }
+      excludedUris.delete(bridgeTrack.uri);
+
+      const withoutBridge = order.filter((t) => t.uri !== bridgeTrack.uri);
+      const insertAfterIdx = withoutBridge.findIndex((t) => t.uri === fromUri);
+      if (insertAfterIdx < 0) return state;
+      withoutBridge.splice(insertAfterIdx + 1, 0, bridgeTrack);
+      order = withoutBridge;
+      manual = true;
+      return snapshot();
+    },
+    restoreDraft(draft) {
+      if (!draft || !Array.isArray(draft.orderedUris)) return state;
+      const byUri = new Map(pool.map((t) => [t.uri, t]));
+      const matched = draft.orderedUris.map((u) => byUri.get(u)).filter(Boolean);
+      if (matched.length < 2) return state;
+
+      if (ARC_PRESETS.some((p) => p.id === draft.arc)) currentArc = draft.arc;
+      currentHarmonicStyle = normalizeHarmonicStyle(draft.harmonicStyle);
+      currentTargetMinutes = normalizeTargetMinutes(draft.targetMinutes);
+      currentArtistWindow = normalizeArtistWindow(draft.artistWindow);
+      currentMoodDirection = normalizeMoodDirection(draft.moodDirection);
+      pinnedStart = draft.startUri && byUri.has(draft.startUri) ? draft.startUri : null;
+      pinnedEnd =
+        draft.endUri && draft.endUri !== pinnedStart && byUri.has(draft.endUri)
+          ? draft.endUri
+          : null;
+      locked.clear();
+      for (const uri of Array.isArray(draft.lockedUris) ? draft.lockedUris : []) {
+        if (uri !== pinnedStart && uri !== pinnedEnd && byUri.has(uri)) locked.add(uri);
+      }
+      excludeOutliers = Boolean(draft.excludeOutliers);
+      if (draft.manual || matched.length >= 2) {
+        const placedSet = new Set(matched.map((t) => t.uri));
+        const remainder =
+          !excludeOutliers && currentTargetMinutes == null
+            ? pool.filter((t) => !placedSet.has(t.uri))
+            : [];
+        order = [...matched, ...remainder];
+        manual = Boolean(draft.manual);
+      } else {
+        sequence();
+      }
       return snapshot();
     },
   };

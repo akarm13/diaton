@@ -195,7 +195,7 @@ async function getFeaturesForChunk(chunk, { signal }: any = {}) {
       };
     }
     return { features: [], answered: true };
-  } catch (error) {
+  } catch (error: any) {
     if (error?.name === 'AbortError') return { features: [], answered: false };
     if (CIRCUIT_TRIP_STATUSES.has(error?.status)) {
       tripAudioFeaturesCircuit(error.status, error.retryAfterMs);
@@ -258,7 +258,11 @@ export function isInfoComplete(info, now: number = Date.now()) {
   // Resolved while a source was unreachable: good enough to show, but worth asking again later.
   if (info.partial && !(now - info.fetchedAt < PARTIAL_RETRY_MS)) return false;
   if (info.v >= CACHE_SCHEMA_VERSION) {
-    return info.source === 'audio-features' || info.source === 'audio-attributes-v2';
+    return (
+      info.source === 'audio-features' ||
+      info.source === 'audio-attributes-v2' ||
+      info.source === 'user'
+    );
   }
   return false;
 }
@@ -274,6 +278,10 @@ export function isInfoComplete(info, now: number = Date.now()) {
  */
 function previousKeyReading(prev, source) {
   if (!prev) return null;
+  if (prev.keySource === 'user') {
+    const autoReading = { key: prev.autoKey, mode: prev.autoMode };
+    return prev.autoKeySource === source && hasValidKey(autoReading) ? autoReading : null;
+  }
   const origin = prev.keySource ?? (prev.source === 'audio-features' ? 'features' : null);
   if (!origin) return null;
   const reading =
@@ -286,6 +294,11 @@ function previousKeyReading(prev, source) {
 /** The tempo `source` gave when `prev` was written; see `previousKeyReading`. */
 function previousTempoReading(prev, source) {
   if (!prev?.tempoSource) return null;
+  if (prev.tempoSource === 'user') {
+    return prev.autoTempoSource === source && hasValidTempo({ tempo: prev.autoTempo })
+      ? prev.autoTempo
+      : null;
+  }
   const reading = { tempo: prev.tempoSource === source ? prev.tempo : prev.altTempo };
   return hasValidTempo(reading) ? reading.tempo : null;
 }
@@ -351,7 +364,22 @@ function mergeTrackRecord(id, existing, feature, attr, meta, now) {
   // confidence, so whether the two agree is the only confidence signal there is.
   delete merged.altKey;
   delete merged.altMode;
-  if (attributesKey) {
+  if (prev?.keySource === 'user' && hasValidKey(prev)) {
+    merged.key = prev.key;
+    merged.mode = prev.mode;
+    merged.keySource = 'user';
+    merged.manualOverride = true;
+    const autoReading = attributesKey ?? featuresKey;
+    if (autoReading) {
+      merged.autoKey = autoReading.key;
+      merged.autoMode = autoReading.mode;
+      merged.autoKeySource = attributesKey ? 'attributes' : 'features';
+    } else if ('autoKey' in prev) {
+      merged.autoKey = prev.autoKey;
+      merged.autoMode = prev.autoMode;
+      merged.autoKeySource = prev.autoKeySource;
+    }
+  } else if (attributesKey) {
     merged.key = attributesKey.key;
     merged.mode = attributesKey.mode;
     merged.keySource = 'attributes';
@@ -371,7 +399,19 @@ function mergeTrackRecord(id, existing, feature, attr, meta, now) {
   }
 
   delete merged.altTempo;
-  if (attributesTempo) {
+  if (prev?.tempoSource === 'user' && hasValidTempo(prev)) {
+    merged.tempo = prev.tempo;
+    merged.tempoSource = 'user';
+    merged.manualOverride = true;
+    const autoBpm = attributesTempo ?? featuresTempo;
+    if (autoBpm) {
+      merged.autoTempo = autoBpm;
+      merged.autoTempoSource = attributesTempo ? 'attributes' : 'features';
+    } else if ('autoTempo' in prev) {
+      merged.autoTempo = prev.autoTempo;
+      merged.autoTempoSource = prev.autoTempoSource;
+    }
+  } else if (attributesTempo) {
     merged.tempo = attributesTempo;
     merged.tempoSource = 'attributes';
     if (featuresTempo) merged.altTempo = featuresTempo;
@@ -404,6 +444,8 @@ function mergeTrackRecord(id, existing, feature, attr, meta, now) {
   const origin = keyKnown ? merged.keySource : merged.tempoSource;
   if (!keyKnown && !tempoKnown) {
     merged.source = 'none';
+  } else if (origin === 'user') {
+    merged.source = 'user';
   } else if (origin === 'attributes') {
     merged.source = 'audio-attributes-v2';
   } else if (origin === 'features') {
@@ -550,7 +592,7 @@ export async function getTrackInfoBatch(ids, { signal }: any = {}) {
     const batchPromise = (async () => {
       try {
         await fetchNetworkBatch(batchIds, { signal });
-      } catch (error) {
+      } catch (error: any) {
         if (error?.name !== 'AbortError') {
           console.error('Diaton: Error fetching batch track info:', error);
         }
@@ -626,8 +668,12 @@ export async function getTrackSourceComparison(id, { signal }: any = {}) {
   // estimate and ask again on every hover. The comparison above is against what was cached before.
   const current = trackDb[id];
   if (attributes && current && !isNegativeMiss(current)) {
-    const addsKey = hasValidKey(attributes) && current.keySource !== 'attributes';
-    const addsTempo = hasValidTempo(attributes) && current.tempoSource !== 'attributes';
+    const addsKey =
+      hasValidKey(attributes) && current.keySource !== 'attributes' && current.keySource !== 'user';
+    const addsTempo =
+      hasValidTempo(attributes) &&
+      current.tempoSource !== 'attributes' &&
+      current.tempoSource !== 'user';
     if (addsKey || addsTempo) {
       const merged = mergeTrackRecord(id, current, null, attributes, null, Date.now());
       // Only mixing data was asked, so the record keeps its age and schema version: whatever was

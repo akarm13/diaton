@@ -43,6 +43,7 @@ export const DEFAULTS = {
   hideWithMixing: true,
   keyConfidence: true,
   pitchWindow: 6,
+  previewAtDrop: true,
 
   // Downloads
   endpoint: '',

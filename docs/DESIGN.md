@@ -1,8 +1,8 @@
 # Diaton design notes
 
 Diaton is one extension with one visual language. Every value in the interface comes from
-`src/ui/tokens.ts`; if something is styled in a feature file with a hardcoded colour, size or
-duration, that is a bug, not a style choice.
+`src/styles/tokens.css` and `src/ui/tokens.ts`; if something is styled in a feature file with a
+hardcoded colour, size or duration, that is a bug.
 
 The goal is that a Diaton cell, a Diaton popover and the Diaton settings dialog read as parts of the
 same product as the row they sit in — and that every one of those decisions has a reason written
@@ -29,21 +29,21 @@ down here.
 
 ## Tokens
 
-| Group     | Token                                       | Value                                     | Notes                                                  |
-| --------- | ------------------------------------------- | ----------------------------------------- | ------------------------------------------------------ |
-| Type      | `--crate-font`                              | `--font-family` → Circular → system stack | Inherit the client, never ship a font                  |
-|           | `--crate-fs-micro/small/body/label/title`   | 10 / 11 / 12 / 14 / 16 px                 | 16 px is the row title size in the client              |
-|           | `--crate-fw-regular/medium/bold`            | 400 / 500 / 700                           | Spotify ships exactly these three weights              |
-| Colour    | `--crate-text`, `--crate-muted`             | `--spice-text`, `--spice-subtext`         | Never a literal                                        |
-|           | `--crate-surface`, `--crate-surface-sunken` | `--spice-card`, `--spice-main`            | Popover background                                     |
-|           | `--crate-border`, `--crate-border-strong`   | text @ 12% / 24%                          | Hairlines are alpha on text, so they work on any theme |
-|           | `--crate-hover`, `--crate-press`            | text @ 7% / 14%                           | State layers, not new colours                          |
-|           | `--crate-accent`                            | `--spice-button`                          | Only for "on" states and primary actions               |
-| Space     | `--crate-s1/s2/s3/s4/s6`                    | 4 / 8 / 12 / 16 / 24 px                   | 4 px grid, no 5 px or 10 px values anywhere            |
-| Radius    | `--crate-r-sm/md/lg/pill`                   | 4 / 8 / 12 / 999 px                       | Badge / popover / dialog / button                      |
-| Elevation | `--crate-shadow-1/2`                        | `0 2px 8px` / `0 8px 24px`, 35–50% black  | Popovers get the 8 px one, matching the client         |
-| Motion    | `--crate-dur`, `--crate-ease`               | 160 ms, `cubic-bezier(.3,0,0,1)`          | Fast enough to feel native                             |
-| Layering  | `--crate-z-popover`                         | `2147483000`                              | Above Spotify's own menus, below nothing               |
+| Group     | Token                                       | Value                                                                               | Notes                                                  |
+| --------- | ------------------------------------------- | ----------------------------------------------------------------------------------- | ------------------------------------------------------ |
+| Type      | `--crate-font`, `--crate-font-title`        | Encore stack → `--font-family` → system stack                                       | Inherit the client, never ship a font                  |
+|           | `--crate-fs-micro/small/body/label/title`   | 11 / 12 / 13 / 14 / 18 px                                                           | Matches Encore body and title steps                    |
+|           | `--crate-fw-regular/medium/bold`            | 400 / 500 / 700                                                                     | Spotify ships exactly these three weights              |
+| Colour    | `--crate-text`, `--crate-muted`             | `--text-base` / `--spice-text`, `--text-subdued` / `--spice-subtext`                | Theme tokens first, fallback second                    |
+|           | `--crate-surface`, `--crate-surface-sunken` | `--background-elevated-base` / `--spice-card`, `--background-base` / `--spice-main` | Popover and sunken backgrounds                         |
+|           | `--crate-border`, `--crate-border-strong`   | text @ 10% / 22%                                                                    | Hairlines are alpha on text, so they work on any theme |
+|           | `--crate-hover`, `--crate-press`            | text @ 8% / 16%                                                                     | State layers, not new colours                          |
+|           | `--crate-accent`                            | `--essential-bright-accent` / `--spice-button`                                      | Only for "on" states and primary actions               |
+| Space     | `--crate-s1/s2/s3/s4/s5/s6`                 | 4 / 8 / 12 / 16 / 20 / 24 px                                                        | 4 px grid, no 5 px or 10 px values anywhere            |
+| Radius    | `--crate-r-sm/md/lg/pill`                   | 4 / 8 / 12 / 999 px                                                                 | Badge / popover / dialog / button                      |
+| Elevation | `--crate-shadow-1/2`                        | `0 2px 8px` / `0 8px 24px`, 35–50% black                                            | Popovers get the 8 px one, matching the client         |
+| Motion    | `--crate-dur`, `--crate-ease`               | 160 ms, `cubic-bezier(.3,0,0,1)`                                                    | Fast enough to feel native                             |
+| Layering  | `--crate-z-pill/drawer/popover`             | `2147482850` / `2147482900` / `2147483000`                                          | Above Spotify's own menus                              |
 
 ---
 
@@ -96,9 +96,9 @@ looking like a panel. Reasons:
 - The separator is a middot, not a slash. A slash reads as a fraction or a date range; a middot
   reads as "and also".
 
-**The column is 160 px by default and clamped 80–400.** "Bm (10A)" plus a three-digit BPM measures
-about 133 px of content; 160 leaves room for the widest written key without clipping, and past
-400 px the column stops being proportionate to what it holds.
+The column defaults to 170 px and clamps between 80 and 400 px. "C♯m (12A)" plus a three-digit BPM
+fits without truncating either value, and past 400 px the column stops being proportionate to what
+it holds.
 
 **Placement.** Our header and our row cells are both inserted immediately before the last element
 of their grid — the duration cell. Deriving the anchor from `[role="gridcell"]` for rows but
@@ -114,17 +114,15 @@ through theme changes and client updates without maintenance.
 
 ## The popover
 
-It answers "what do I do with this key", so it is laid out in the order that question is asked:
+The card answers "what do I do with this key" from top to bottom:
 
-1. **Identity** — chip and `E major`, side by side, so the code and the name are never separated.
-2. **The scale** — the seven notes on a sunken strip, middot separated. This is the thing you copy.
-3. **Neighbours** — relative key, the four mixing-compatible codes, and the +2 energy move.
-4. **Action** — one full-width secondary button. Copying is the only action; it does not pretend to
-   be a primary action and it does not get the accent colour.
+1. Header row with the chip, `E major`, and the precise tempo plus its half- or double-time alternate (`127.6 BPM · 63.8 half-time`).
+2. One-octave keyboard diagram with the seven diatonically spelled notes and an icon button to copy them.
+3. Four compatible neighbours under `Mixes with` (`−1`, `+1`, `relative`, `+2 energy`), each clickable to filter the tracklist.
+4. `Show matches` (primary) and `Build a set` (secondary) actions, followed by the note comparing Spotify's two analyses of the track.
 
-Dismissal is deliberate: hover-out has a 160 ms grace period so the pointer can travel to the copy
-button, `Escape` closes immediately, and the chip is focusable so the whole thing works from the
-keyboard.
+Dismissal is deliberate: hover-out has a 220 ms grace period so the pointer can travel into the
+card, `Escape` closes immediately, and Tab moves focus from the chip through the controls inside.
 
 It renders on `document.body` because track rows are virtualized and clipped — a popover nested in a
 row is a popover that gets cut in half.
@@ -151,18 +149,19 @@ The key chip stays small inside the card: a badge in a row of text, not a block 
 
 ## Where key and tempo come from
 
-Two sources, in order, because the first one lies by omission:
+Two sources are combined so Spotify's current mixing data leads while older descriptors and a
+second opinion stay available:
 
-1. **`audio-features`** — the batch endpoint Diaton has always used. It returns `key: -1` for tracks
-   Spotify has not analysed, which is indistinguishable from "no key" unless you check for exactly
-   that value.
-2. **`AUDIO_ATTRIBUTES_V2`** (extended-metadata kind 222) — the trait the client's own mixing view
-   reads. It carries BPM and a key as a note name, a mode, and a ready-made Camelot string, and the
-   three are not always all present, so each is tried in turn.
+1. `AUDIO_ATTRIBUTES_V2` (extended-metadata kind 222) is the trait the client's own mixing view
+   reads. It carries BPM and a key as a note name, a mode, and a ready-made Camelot string, and wins
+   wherever it has a value so Diaton's column agrees with Spotify's Mix view.
+2. `audio-features` is the older batch endpoint. It fills in key or tempo when `AUDIO_ATTRIBUTES_V2`
+   lacks them, supplies `energy` and the other descriptors, and keeps its key and tempo as a second
+   reading (`altKey`, `altTempo`) so the popover can report whether the two analyses agree.
 
-Anything still keyless after that has no analysis anywhere: the column shows `XX`, and the set
-builder excludes it rather than guessing. What the fallback fills in is written back to the cache,
-so it is paid once.
+Anything still keyless after both has no analysis anywhere: the column shows `XX`, and the set
+builder excludes it rather than guessing. Results are written through to IndexedDB so each track is
+resolved once.
 
 ## Saying how sure we are
 
@@ -243,9 +242,9 @@ off takes effect on the next mutation without a reload.
 
 ## Settings
 
-One dialog, grouped into Display / Fields / Behaviour / Downloads / Maintenance. It follows the
-client's own settings pattern: label and hint on the left, control on the right, hairline separator,
-48 px minimum row height.
+One tabbed dialog (`Display & Fields`, `Downloads`, `Status & Reset`) with a live preview strip on
+the first tab. Rows follow the client's own settings pattern: label and hint on the left, control on
+the right, hairline separator, 48 px minimum row height.
 
 Changes apply live — the dialog dispatches `crate-config-changed` and the renderers listen — because
 asking someone to reload the window to see whether they like a setting is a design failure, not a
@@ -283,7 +282,7 @@ The switch is a real `role="switch"` with `aria-checked`, 32×18 px, and moves i
 
 ## Changing the design
 
-1. Edit `src/ui/tokens.ts`. Feature CSS reads tokens only, so most changes land everywhere at once.
+1. Edit `src/styles/tokens.css` (or `src/ui/tokens.ts` for Camelot palette helpers). Feature CSS reads tokens only, so changes land everywhere at once.
 2. Run `npm test`. The contrast test fails if a new hue breaks the readability rule.
 3. Run `npm run build` and `spicetify apply`.
 4. Add a row to the decisions table above if the change is a choice rather than a value tweak.

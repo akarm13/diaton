@@ -8,7 +8,7 @@ import { formatBpm, formatKeyLabel, formatMetaStats } from '../music/format.ts';
 import { el } from '../utils/dom.ts';
 import { UNCERTAIN_KEY_LABEL, createChip, keyIsUncertain } from '../ui/chip.ts';
 import { GridCoordinator } from './grid.ts';
-import { applyFilterToRow, getFilterState, refreshFilter } from './filter.ts';
+import { applyFilterToRow, getFilterState, isFilterActive, refreshFilter } from './filter.ts';
 
 const MIN_VIEWPORT_PX = 550;
 const MIXING_MAX_WIDTH = 96;
@@ -122,6 +122,8 @@ export function buildRenderSig(id, info, { mixing = mixingHidesBpm }: any = {}) 
     // The second reading of the key decides whether the badge carries its "?" mark.
     info?.altKey ?? '',
     info?.altMode ?? '',
+    info?.keySource ?? '',
+    info?.tempoSource ?? '',
     info?.popularity ?? '',
     info?.release_date ?? '',
     info?.v ?? '',
@@ -355,6 +357,7 @@ export function renderCell(info, showBpm, { trackUri = '' }: any = {}) {
     // Hue only when the Camelot notation is actually shown; otherwise a neutral badge.
     const chip = createChip(CONFIG.camelot && camelot ? camelot : '', label, {
       interactive: Boolean(camelot),
+      editable: Boolean(!camelot && parseTrackId(trackUri)),
       pressed,
       camelot: camelot || '',
       tempo: info.tempo,
@@ -535,10 +538,8 @@ export function updateTracklist(tracklist: Element | null, rowObserver: Intersec
     ensureHeaderCell(header, { syncGrid: false });
   }
 
-  const filter = getFilterState();
   if (
-    filter.code ||
-    filter.matchNowPlaying ||
+    isFilterActive() ||
     tracklist.querySelector('.crate-dimmed, .crateHeaderCol[data-filter-active="true"]')
   ) {
     refreshFilter();

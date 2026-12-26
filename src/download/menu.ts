@@ -15,7 +15,7 @@ import {
   waitForJob,
 } from '../spotify/bridge.ts';
 import { isTrackUri, parseTrackId } from '../spotify/uri.ts';
-import { openSettings } from '../ui/settings.ts';
+import { openSettings } from '../ui/settings.tsx';
 import { el } from '../utils/dom.ts';
 import { ensureWritable, hasFileInFolder, loadFolder, writeIntoFolder } from './folder.ts';
 import { enqueueDownloadBatch } from './progress.ts';
@@ -272,7 +272,7 @@ export async function deliver(
       await writeIntoFolderFn(targetFolder, name, blob);
       if (!quiet) notifyFn(`Saved ${name} to ${targetFolder.name}.`);
       return { method: 'folder', name, folder: targetFolder.name };
-    } catch (error) {
+    } catch (error: any) {
       if (error?.name === 'AbortError' || signal?.aborted) throw error;
       console.warn('Diaton: writing to the chosen folder failed, falling back', error);
     }
@@ -302,9 +302,9 @@ export async function deliver(
       );
     }
     return { method: 'blob', name: saved };
-  } catch (error) {
+  } catch (error: any) {
     if (error?.name === 'AbortError' || signal?.aborted) throw error;
-    notifyFn(`Kept on the bridge only: ${error.message}`, true);
+    notifyFn(`Kept on the bridge only: ${error?.message || String(error)}`, true);
     return { method: 'bridge-only', name, error };
   }
 }
@@ -451,7 +451,7 @@ async function runJob(
         else if (update?.status === 'needs_selection') onStage?.('Waiting for version choice');
       },
     });
-  } catch (error) {
+  } catch (error: any) {
     if ((error?.name === 'AbortError' || signal?.aborted) && jobId) {
       deleteJob(jobId, { deleteFile: false }).catch(() => {});
     }
@@ -638,9 +638,9 @@ export async function downloadTracks(
           quiet: getBatchTotal() > 1,
           onStage: setStage,
         });
-      } catch (error) {
+      } catch (error: any) {
         if (error?.name === 'AbortError' || itemSignal?.aborted) throw error;
-        notify(`Download failed: ${error.message}`, true);
+        notify(`Download failed: ${error?.message || String(error)}`, true);
         return 'failed';
       }
     },

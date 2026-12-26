@@ -132,7 +132,7 @@ Profile menu → **Diaton settings**. Changes apply straight away, with no reloa
 | Tab              | What is there                                                                                                                |
 | ---------------- | ---------------------------------------------------------------------------------------------------------------------------- |
 | Display & Fields | Live badge preview, column/Now Playing layout, badge style, key/BPM/pitch tolerance, popover, and metadata fields            |
-| Downloads        | Local helper checklist (and updates), download format (FLAC / Hi-Res FLAC / AIFF / ALAC / WAV / MP3 / AAC), recent downloads |
+| Downloads        | Local helper checklist (and updates), download format (Hi-Res FLAC / 16-bit FLAC / AIFF / WAV / MP3 / AAC), recent downloads |
 | Status & Reset   | Key-data health status, **Copy diagnostics** for bug reports, clear cached track data, reset settings                        |
 
 With the local helper, files are written straight into `~/Music/Diaton` (change it with
@@ -161,16 +161,16 @@ and, if you use downloads, the helper on your own computer or your own bridge.
 npm ci
 npm test              # unit tests (node:test, run directly from TypeScript)
 npm run typecheck     # tsc against official Spicetify globals.d.ts
-npm run build         # minified esbuild bundle -> dist/diaton.js
-npm run install-local # bundle -> dist/diaton.js and copy into Spicetify Extensions
-npm run watch         # rebuild into Spicetify's Extensions folder on save
+npm run build             # minified esbuild bundle -> dist/diaton.js
+npm run install:spicetify # bundle -> dist/diaton.js and copy into Spicetify Extensions
+npm run watch             # rebuild into Spicetify's Extensions folder on save
 npm run assets        # regenerate the screenshots in img/
 npm run format        # prettier
 ```
 
 Diaton bundles directly with `esbuild` (`scripts/build.mjs`) using `src/index.ts` as its entry point
 and official Spicetify TypeScript declarations (`src/types/spicetify-globals.d.ts`). `npm run build`
-writes the minified IIFE bundle to `dist/diaton.js` (not committed); `npm run install-local` also
+writes the minified IIFE bundle to `dist/diaton.js` (not committed); `npm run install:spicetify` also
 copies it straight into your Spicetify `Extensions/` folder. CI runs the tests, the typecheck, the
 build, the formatting check, and the Python `helper/` unit tests.
 

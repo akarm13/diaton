@@ -29,7 +29,11 @@ let activeCode = null;
 let activeTempo = null;
 let activePitchWindow = DEFAULT_PITCH_WINDOW;
 let matchNowPlaying = false;
+let activeBpmMin: number | null = null;
+let activeBpmMax: number | null = null;
+let activeBpmHalfDouble = true;
 let filterController = null;
+const filterListeners = new Set<() => void>();
 
 // The header's match count is over the whole list, never the few dozen rows the client has
 // rendered: `countFor` names the filter and page the number belongs to, `matchCount` is null until
@@ -63,13 +67,32 @@ function hasBlockingOverlay() {
   }
   return Boolean(
     document.querySelector(
-      '#crate-popover:not([hidden]), .crate-drawer--open, .GenericModal, [role="dialog"]:not([hidden])',
+      '#crate-popover:not([hidden]), #crate-header-popover:not([hidden]), .crate-drawer--open, .GenericModal, [role="dialog"]:not([hidden])',
     ),
   );
 }
 
 export function getActiveFilter() {
   return activeCode;
+}
+
+export function isFilterActive() {
+  return Boolean(activeCode || matchNowPlaying || activeBpmMin != null || activeBpmMax != null);
+}
+
+export function subscribeFilter(listener: () => void) {
+  filterListeners.add(listener);
+  return () => {
+    filterListeners.delete(listener);
+  };
+}
+
+function notifyFilterListeners() {
+  for (const listener of filterListeners) {
+    try {
+      listener();
+    } catch {}
+  }
 }
 
 export function getFilterState() {
@@ -81,17 +104,45 @@ export function getFilterState() {
   };
 }
 
+export function getBpmRangeState() {
+  return {
+    min: activeBpmMin,
+    max: activeBpmMax,
+    halfDouble: activeBpmHalfDouble,
+  };
+}
+
+function matchesBpmBounds(tempo: any): boolean {
+  if (activeBpmMin == null && activeBpmMax == null) return true;
+  if (typeof tempo !== 'number' || !Number.isFinite(tempo) || tempo <= 0) return false;
+  const factors = activeBpmHalfDouble ? [1, 2, 0.5] : [1];
+  for (const factor of factors) {
+    const candidate = tempo * factor;
+    const aboveMin = activeBpmMin == null || candidate >= activeBpmMin - 1e-9;
+    const belowMax = activeBpmMax == null || candidate <= activeBpmMax + 1e-9;
+    if (aboveMin && belowMax) return true;
+  }
+  return false;
+}
+
 /** Pure predicate checking whether a cached track record matches the active filter. */
 export function matchesFilter(info) {
-  if (!activeCode) return true;
+  const hasBpmBounds = activeBpmMin != null || activeBpmMax != null;
+  if (!activeCode && !hasBpmBounds) return true;
   if (!info || typeof info !== 'object') return false;
 
-  const code = camelotFromKey(info.key, info.mode);
-  if (!code || !mixesWith(activeCode, code)) return false;
+  if (activeCode) {
+    const code = camelotFromKey(info.key, info.mode);
+    if (!code || !mixesWith(activeCode, code)) return false;
 
-  if (activeTempo != null) {
-    const pct = pitchPercent(activeTempo, info.tempo);
-    if (pct === null || Math.abs(pct) > activePitchWindow) return false;
+    if (activeTempo != null) {
+      const pct = pitchPercent(activeTempo, info.tempo);
+      if (pct === null || Math.abs(pct) > activePitchWindow) return false;
+    }
+  }
+
+  if (hasBpmBounds && !matchesBpmBounds(info.tempo)) {
+    return false;
   }
 
   return true;
@@ -171,13 +222,35 @@ export function syncNowPlayingFilter(code, tempo: any = null) {
   setFilter(normalized, { tempo, matchNowPlaying: true });
 }
 
+export function setBpmRange(
+  minBpm: any = null,
+  maxBpm: any = null,
+  { halfDouble = activeBpmHalfDouble }: { halfDouble?: boolean } = {},
+) {
+  let lo = normalizeTempo(minBpm);
+  let hi = normalizeTempo(maxBpm);
+  if (lo != null && hi != null && lo > hi) {
+    const swap = lo;
+    lo = hi;
+    hi = swap;
+  }
+  activeBpmMin = lo;
+  activeBpmMax = hi;
+  activeBpmHalfDouble = Boolean(halfDouble);
+  refreshFilter();
+}
+
 export function clearFilter({ keepMatchNowPlaying = false }: any = {}) {
   if (keepMatchNowPlaying && matchNowPlaying) {
     // Navigation keeps Match Now Playing on, but the count belonged to the page just left.
+    activeBpmMin = null;
+    activeBpmMax = null;
     resetMatchCount();
     return;
   }
   matchNowPlaying = false;
+  activeBpmMin = null;
+  activeBpmMax = null;
   setFilter(null);
 }
 
@@ -191,13 +264,28 @@ function updateChipPressedState() {
   }
 }
 
+function formatBpmRangeLabel() {
+  if (activeBpmMin != null && activeBpmMax != null) {
+    const lo = Math.round(activeBpmMin);
+    const hi = Math.round(activeBpmMax);
+    return lo === hi ? `${lo} BPM` : `${lo}–${hi} BPM`;
+  }
+  if (activeBpmMin != null) return `≥${Math.round(activeBpmMin)} BPM`;
+  if (activeBpmMax != null) return `≤${Math.round(activeBpmMax)} BPM`;
+  return '';
+}
+
 function formatHeaderText() {
-  if (!activeCode) {
+  const bpmRange = formatBpmRangeLabel();
+  if (!activeCode && !bpmRange) {
     return matchNowPlaying ? 'Diaton · Now Playing' : 'Diaton';
   }
   // The key the way the badges below print it, so a Key-only setup never sees a Camelot code here.
-  const parts = ['Diaton', compactKeyLabel(activeCode)];
-  if (activeTempo != null) parts.push(`±${activePitchWindow}%`);
+  const parts = ['Diaton'];
+  if (activeCode) parts.push(compactKeyLabel(activeCode));
+  else if (matchNowPlaying) parts.push('Now Playing');
+  if (activeCode && activeTempo != null) parts.push(`±${activePitchWindow}%`);
+  if (bpmRange) parts.push(bpmRange);
   if (matchCount != null) parts.push(String(matchCount));
   return parts.join(' · ');
 }
@@ -224,11 +312,20 @@ function resetMatchCount() {
  * the filter changes or clears and when the page changes; a failed or partial read shows no number.
  */
 function syncMatchCount() {
-  if (!activeCode) {
+  const hasBpmBounds = activeBpmMin != null || activeBpmMax != null;
+  if (!activeCode && !hasBpmBounds) {
     resetMatchCount();
     return;
   }
-  const wanted = [activeCode, activeTempo, activePitchWindow, currentPathname()].join('|');
+  const wanted = [
+    activeCode,
+    activeTempo,
+    activePitchWindow,
+    activeBpmMin,
+    activeBpmMax,
+    activeBpmHalfDouble ? 'hd' : '1x',
+    currentPathname(),
+  ].join('|');
   if (wanted === countFor) return;
 
   resetMatchCount();
@@ -266,8 +363,9 @@ function scheduleHeaderUpdate() {
 }
 
 function updateHeader() {
-  const isActive = Boolean(activeCode || matchNowPlaying);
+  const isActive = isFilterActive();
   const text = formatHeaderText();
+  const bpmRange = formatBpmRangeLabel();
 
   for (const label of queryAll('.crateHeaderCol .crateheader')) {
     // Setting identical text still replaces its node and wakes the track-list observer.
@@ -277,13 +375,16 @@ function updateHeader() {
   for (const header of queryAll('.crateHeaderCol')) {
     if (isActive) {
       const bpmHint =
-        activeTempo != null
+        activeCode && activeTempo != null
           ? ` within ±${activePitchWindow}% of ${Math.round(activeTempo)} BPM`
           : '';
+      const rangeHint = bpmRange ? ` (${bpmRange})` : '';
       const modeHint = matchNowPlaying ? ' (Match Now Playing)' : '';
       const title = activeCode
-        ? `Showing tracks that mix with ${activeCode}${bpmHint}${modeHint}. Click header or press Esc to clear.`
-        : 'Match Now Playing active — waiting for key data. Click header or press Esc to clear.';
+        ? `Showing tracks that mix with ${activeCode}${bpmHint}${rangeHint}${modeHint}. Shift+click header or press Esc to clear.`
+        : bpmRange
+          ? `Showing tracks in ${bpmRange}. Shift+click header or press Esc to clear.`
+          : 'Match Now Playing active — waiting for key data. Shift+click header or press Esc to clear.';
       if (header.title !== title) header.title = title;
       header.setAttribute?.('data-filter-active', 'true');
     } else {
@@ -299,7 +400,8 @@ function updateHeader() {
  */
 export function applyFilterToRow(row) {
   if (!row) return;
-  if (!activeCode) {
+  const hasCriterion = Boolean(activeCode || activeBpmMin != null || activeBpmMax != null);
+  if (!hasCriterion) {
     if (row.classList?.contains?.(DIMMED)) {
       row.classList.remove(DIMMED);
     }
@@ -315,7 +417,8 @@ export function applyFilterToRow(row) {
 
 /** Applies the current filter to whatever rows are in the DOM. Safe to call often. */
 export function refreshFilter() {
-  if (!activeCode) {
+  const hasCriterion = Boolean(activeCode || activeBpmMin != null || activeBpmMax != null);
+  if (!hasCriterion) {
     for (const row of queryAll(`.${DIMMED}`)) {
       row.classList?.remove?.(DIMMED);
     }
@@ -331,6 +434,7 @@ export function refreshFilter() {
   syncMatchCount();
   updateHeader();
   updateChipPressedState();
+  notifyFilterListeners();
 }
 
 function activateChip(chip, { shiftKey = false }: any = {}) {
@@ -379,9 +483,11 @@ export function initKeyFilter() {
         return;
       }
 
-      // Clicking the active Diaton column header clears the filter (ignoring drag-resize grip).
+      // Shift+clicking or Alt+clicking the active Diaton column header clears the filter immediately;
+      // plain clicks open the interactive header filter popover (headerPopover.tsx).
       if (
-        (activeCode || matchNowPlaying) &&
+        isFilterActive() &&
+        (event.shiftKey || event.altKey) &&
         !target.closest('.crate-header-grip') &&
         target.closest('.crateHeaderCol[data-filter-active="true"]')
       ) {
@@ -396,7 +502,7 @@ export function initKeyFilter() {
   document.addEventListener(
     'keydown',
     (event) => {
-      if (event.key === 'Escape' && (activeCode || matchNowPlaying)) {
+      if (event.key === 'Escape' && isFilterActive()) {
         if (hasBlockingOverlay()) return;
         clearFilter();
         return;

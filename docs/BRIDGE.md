@@ -97,8 +97,8 @@ echo "Diaton token: $TOKEN"   # paste into Diaton settings
 # 5. Install and start the hardened systemd unit
 sudo cp helper/diaton-bridge.service /etc/systemd/system/
 sudo systemctl daemon-reload
-sudo systemctl enable --now crate-bridge
-sudo systemctl status crate-bridge --no-pager
+sudo systemctl enable --now diaton-bridge
+sudo systemctl status diaton-bridge --no-pager
 
 # 6. Smoke test locally: tiddl_available and tidal_signed_in should both be true
 curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8787/health
@@ -159,7 +159,7 @@ tagged `v<version>`), then rebuild or copy, and restart:
 
 ```sh
 cd diaton
-git fetch --tags && git checkout v2.0.1   # the version Diaton asks for
+git fetch --tags && git checkout v2.1.0   # the version Diaton asks for
 
 # Docker (option A): rebuild, then start it again with the same `docker run` as before
 cd helper && docker build -t crate-bridge .
@@ -167,9 +167,8 @@ docker rm -f crate-bridge
 # ...the `docker run -d --name crate-bridge ...` command from option A
 
 # systemd (option B): copy the three modules again, then restart
-cd crate
 sudo cp helper/bridge.py helper/matcher.py helper/tidal_auth.py /opt/crate/
-sudo systemctl restart crate-bridge
+sudo systemctl restart diaton-bridge
 
 # Either way: "version" should now be the one you checked out
 curl -s -H "Authorization: Bearer <your token>" http://127.0.0.1:8787/health
@@ -188,7 +187,7 @@ kept. Then choose **Check again** in Diaton's settings.
 | GET    | `/jobs/:id`        | Bearer             | Status (`queued`, `running`, `downloaded`, `exists`, `needs_selection`, `error`).      |
 | DELETE | `/jobs/:id`        | Bearer             | Deletes job record; pass `?delete_file=1` to also remove the audio file.               |
 | POST   | `/jobs/:id/retry`  | Bearer             | Re-queues a failed or `needs_selection` job → `202`.                                   |
-| GET    | `/files/:id`       | Bearer or `?e=&t=` | Streams finished FLAC/AIFF with `Range` support and RFC 6266 headers.                  |
+| GET    | `/files/:id`       | Bearer or `?e=&t=` | Streams finished audio file with `Range` support and RFC 6266 headers.                 |
 | HEAD   | `/files/:id`       | Bearer or `?e=&t=` | Same headers/size check without body.                                                  |
 | GET    | `/jobs/:id/file`   | Bearer or `?e=&t=` | Alias for `GET /files/:id`.                                                            |
 | HEAD   | `/jobs/:id/file`   | Bearer or `?e=&t=` | Alias for `HEAD /files/:id`.                                                           |
@@ -219,7 +218,7 @@ In local mode (`diaton-helper run`) there is no token: requests must have a loop
 }
 ```
 
-- `format` accepts `"flac"` (default) or `"aiff"` (CDJ-safe 16-bit/44.1 kHz PCM with ID3v2.3 tags and preserved artwork). The FLAC a job downloads only to make an AIFF is removed afterwards; a FLAC that was already there is kept.
+- `format` accepts `"flac"` (default, Hi-Res / Max), `"flac16"` (16-bit CD FLAC), `"aiff"` (CDJ-safe 16-bit/44.1 kHz PCM with ID3v2.3 tags and preserved artwork), `"wav"` (16-bit/44.1 kHz PCM), `"mp3"` (320 kbps), or `"m4a"` (320 kbps AAC). Transcoded formats (`"aiff"`, `"wav"`, `"mp3"`) require `ffmpeg`; the temporary FLAC downloaded only to make a transcoded file is removed afterwards, while a FLAC that was already there is kept.
 - Matching runs **ISRC first** when provided, falling back to normalized artist + title + duration scoring.
 - If the matched file's duration differs from `metadata.duration_ms` by more than 5 seconds, `warnings` and `duration_drift_s` flag the potential Radio Edit / Extended Mix mismatch.
 - When `mutagen` is installed, the bridge tags `BPM`/`TBPM`, `INITIALKEY`/`TKEY`, `COMMENT` (Camelot + key + energy), and `ISRC`/`TSRC` without stripping embedded cover art. A job that ends as `exists` fills only the tags that are empty, so edits made to the file since are kept.

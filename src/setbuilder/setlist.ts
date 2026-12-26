@@ -31,6 +31,13 @@ import { keyChip } from '../ui/chip.ts';
 import { ICON_LOCK, ICON_PIN_END, ICON_PIN_START } from '../ui/icons.ts';
 import { el } from '../utils/dom.ts';
 import { openDrawer } from './drawer.ts';
+import { createArcGraph } from './arcGraph.ts';
+import {
+  clearPlannerDraft,
+  loadPlannerDraft,
+  savePlannerDraft,
+  type PlannerDraft,
+} from './drafts.ts';
 import {
   ARC_PRESETS,
   ARTIST_WINDOW_OPTIONS,
@@ -45,6 +52,7 @@ import {
 } from './plannerSession.ts';
 import { attachRowDrag, dropIndex } from './rowDrag.ts';
 import {
+  buildAuditionBar,
   buildExportButtons,
   buildTrackMetaMap,
   exportLinkNote,
@@ -196,10 +204,10 @@ export async function openSetPlanner(uris) {
         }
       },
     });
-  } catch (error) {
+  } catch (error: any) {
     if (error?.name === 'AbortError' || drawer.signal.aborted) return;
     drawer.close();
-    notify(`Could not read the list: ${error.message}`, true);
+    notify(`Could not read the list: ${error?.message || String(error)}`, true);
     return;
   }
 
@@ -216,11 +224,23 @@ export async function openSetPlanner(uris) {
   }
 
   const session = createPlannerSession(candidates, { startUri });
+  const draftContextKey =
+    playlistUri ||
+    `selection:${candidates
+      .slice(0, 12)
+      .map((c) => c.id || c.uri)
+      .join(',')}`;
+  let pendingPlannerDraft: PlannerDraft | null = null;
+  let openBridgeSeamIndex: number | null = null;
   let optionsOpen = false;
   let downloading = false;
   // What the last edit did, for the status line; shown by the next render and then dropped.
   let announcement = '';
   let dragJustEnded = false;
+
+  const persistPlanner = () => {
+    void savePlannerDraft(draftContextKey, session.getState());
+  };
 
   // In-place playlist reorder state (single-playlist view only).
   let reorderMetaLoading = isPlaylistView;
@@ -264,6 +284,37 @@ export async function openSetPlanner(uris) {
 
     const bodyFrag = el('div');
 
+    if (pendingPlannerDraft) {
+      const draftBanner = el('div', 'crate-plan__notice crate-draft-banner');
+      draftBanner.appendChild(
+        el('span', '', `Saved set plan (${pendingPlannerDraft.orderedUris.length} tracks)`),
+      );
+      const draftActions = el('div', 'crate-drawer__actions');
+      const resumeBtn = el('button', 'crate-btn crate-btn--small', 'Resume plan');
+      resumeBtn.type = 'button';
+      resumeBtn.dataset.crateFocus = 'planner-draft-resume';
+      resumeBtn.addEventListener('click', () => {
+        const toRestore = pendingPlannerDraft;
+        pendingPlannerDraft = null;
+        if (toRestore) {
+          session.restoreDraft(toRestore);
+          announcement = 'restored saved plan';
+        }
+        render();
+      });
+      const discardBtn = el('button', 'crate-btn crate-btn--ghost crate-btn--small', 'Discard');
+      discardBtn.type = 'button';
+      discardBtn.dataset.crateFocus = 'planner-draft-discard';
+      discardBtn.addEventListener('click', () => {
+        pendingPlannerDraft = null;
+        void clearPlannerDraft(draftContextKey);
+        render();
+      });
+      draftActions.append(resumeBtn, discardBtn);
+      draftBanner.appendChild(draftActions);
+      bodyFrag.appendChild(draftBanner);
+    }
+
     // Say which tracks are missing from the set, and why, before anything is saved or exported.
     if (leftOut.length > 0) bodyFrag.appendChild(leftOutNotice(leftOut));
 
@@ -283,6 +334,8 @@ export async function openSetPlanner(uris) {
       pill.append(glyph, el('span', '', preset.label));
       pill.addEventListener('click', () => {
         session.setArc(preset.id);
+        openBridgeSeamIndex = null;
+        persistPlanner();
         render();
       });
       pills.appendChild(pill);
@@ -340,6 +393,8 @@ export async function openSetPlanner(uris) {
         btn.addEventListener('click', () => {
           if (btn.disabled) return;
           onSelect(item);
+          openBridgeSeamIndex = null;
+          persistPlanner();
           render();
         });
         seg.appendChild(btn);
@@ -408,6 +463,8 @@ export async function openSetPlanner(uris) {
       reorderBtn.dataset.crateFocus = 'reorder';
       reorderBtn.addEventListener('click', () => {
         session.reorder();
+        openBridgeSeamIndex = null;
+        persistPlanner();
         announcement = `re-ordered as ${arcLabel}`;
         render();
       });
@@ -426,11 +483,22 @@ export async function openSetPlanner(uris) {
       outlierBtn.dataset.crateFocus = 'outliers';
       outlierBtn.addEventListener('click', () => {
         session.toggleExcludeOutliers();
+        openBridgeSeamIndex = null;
+        persistPlanner();
         render();
       });
       controls.appendChild(outlierBtn);
       arcSection.appendChild(controls);
     }
+
+    const arcGraph = createArcGraph(ordered, analysis.seams, {
+      onSelectTrack: (track) => {
+        focusRow(drawer.bodyEl, track.uri);
+      },
+    });
+    if (arcGraph) arcSection.appendChild(arcGraph);
+    arcSection.appendChild(buildAuditionBar());
+
     bodyFrag.appendChild(arcSection);
 
     // Ordered track list with inline transition seams.
@@ -448,6 +516,8 @@ export async function openSetPlanner(uris) {
 
     const place = (uri) => session.getState().ordered.findIndex((t) => t.uri === uri) + 1;
     const afterEdit = (uri, text) => {
+      openBridgeSeamIndex = null;
+      persistPlanner();
       announcement = text;
       render();
       // The row was rebuilt; keyboard focus goes back to the control it was on, and after a drag,
@@ -466,14 +536,76 @@ export async function openSetPlanner(uris) {
       if (i > 0) {
         const seam = analysis.seams[i - 1];
         if (seam) {
+          const isRough = seam.level === 'clash';
           const seamEl = el(
             'div',
-            `crate-drawer__seam${seam.level === 'clash' ? ' crate-drawer__seam--rough' : ''}`,
+            `crate-drawer__seam${isRough ? ' crate-drawer__seam--rough' : ''}`,
             // A clash says what clashes, in Next Up's words; a clean seam just shows the move (and
             // the meter to check, which the summary carries itself).
-            seam.level === 'clash' ? `${transitionWord(seam)} · ${seam.summary}` : seam.summary,
+            isRough ? `${transitionWord(seam)} · ${seam.summary}` : seam.summary,
           );
           list.appendChild(seamEl);
+
+          if (isRough) {
+            const bridges = session.suggestBridges(i, [], 3);
+            if (bridges.length > 0) {
+              const bridgeBar = el('div', 'crate-plan__bridge-bar');
+              const isOpen = openBridgeSeamIndex === i;
+              const fixBtn = el(
+                'button',
+                'crate-btn crate-btn--ghost crate-btn--small crate-plan__fix-btn',
+                isOpen ? 'Hide bridges' : `Fix clash (${bridges.length})`,
+              );
+              fixBtn.type = 'button';
+              fixBtn.dataset.crateFocus = `fix-clash:${i}`;
+              fixBtn.setAttribute('aria-expanded', String(isOpen));
+              fixBtn.addEventListener('click', () => {
+                openBridgeSeamIndex = isOpen ? null : i;
+                render();
+              });
+              bridgeBar.appendChild(fixBtn);
+
+              if (isOpen) {
+                const picks = el('div', 'crate-plan__bridge-list');
+                for (const pick of bridges) {
+                  const item = el('div', 'crate-plan__bridge-item');
+                  const desc = el('span', 'crate-plan__bridge-desc');
+                  desc.append(
+                    keyChip(pick.track.camelot, { small: true }),
+                    el(
+                      'span',
+                      'crate-plan__bridge-title',
+                      pick.track.artist
+                        ? `${pick.track.title} — ${pick.track.artist}`
+                        : pick.track.title,
+                    ),
+                    el(
+                      'span',
+                      'crate-plan__bridge-hops',
+                      `${formatBpm(pick.track.tempo)} · ${pick.left.move} → ${pick.right.move}`,
+                    ),
+                  );
+                  const itemActions = el('div', 'crate-drawer__actions');
+                  itemActions.appendChild(previewButton(pick.track.uri));
+                  const insertBtn = el('button', 'crate-btn crate-btn--small', 'Bridge here');
+                  insertBtn.type = 'button';
+                  insertBtn.dataset.crateFocus = `bridge:${i}:${pick.track.uri}`;
+                  insertBtn.addEventListener('click', () => {
+                    session.bridgeSeam(i, pick.track);
+                    afterEdit(
+                      pick.track.uri,
+                      `${pick.track.title} bridged seam at ${place(pick.track.uri)}`,
+                    );
+                  });
+                  itemActions.appendChild(insertBtn);
+                  item.append(desc, itemActions);
+                  picks.appendChild(item);
+                }
+                bridgeBar.appendChild(picks);
+              }
+              list.appendChild(bridgeBar);
+            }
+          }
         }
       }
 
@@ -992,6 +1124,16 @@ export async function openSetPlanner(uris) {
 
   renderFooterFn = renderFooter;
   render();
+
+  loadPlannerDraft(draftContextKey)
+    .then((draft) => {
+      if (drawer.signal.aborted || !draft) return;
+      if (!session.getState().manual) {
+        pendingPlannerDraft = draft;
+        render();
+      }
+    })
+    .catch(() => {});
 
   if (isPlaylistView && playlistUri) {
     Promise.all([

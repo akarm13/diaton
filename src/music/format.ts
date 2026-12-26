@@ -82,8 +82,32 @@ export function formatTempoValue(tempo) {
  * follows the same Key and Camelot settings; with both off it is still named, by its code.
  */
 export function describeKeyConfidence(info, { showKey = true, showCamelot = true }: any = {}) {
+  const userKey = info?.keySource === 'user';
+  const userTempo = info?.tempoSource === 'user';
+
+  if (userKey) {
+    const hasAuto = isValidKey(info?.autoKey, info?.autoMode);
+    const autoDiffers = hasAuto && (info.autoKey !== info.key || info.autoMode !== info.mode);
+    const autoLabel = autoDiffers
+      ? formatKeyLabel(info.autoKey, info.autoMode, {
+          showKey,
+          showCamelot: showCamelot || !showKey,
+        })
+      : '';
+    const text = autoLabel ? `Key set by you · Spotify detected ${autoLabel}` : 'Key set by you';
+    let tempoText = '';
+    if (userTempo) {
+      const autoBpm = formatTempoValue(info?.autoTempo);
+      tempoText =
+        autoBpm && Math.abs((info.autoTempo ?? 0) - (info.tempo ?? 0)) >= 0.1
+          ? `BPM set by you · Spotify detected ${autoBpm} BPM`
+          : 'BPM set by you';
+    }
+    return { keyClass: 'user', tempoClass: userTempo ? 'user' : 'single', text, tempoText };
+  }
+
   const keyClass = classifyKeyReadings(info?.key, info?.mode, info?.altKey, info?.altMode);
-  const tempoClass = classifyTempoReadings(info?.tempo, info?.altTempo);
+  const tempoClass = userTempo ? 'user' : classifyTempoReadings(info?.tempo, info?.altTempo);
 
   const other =
     keyClass === 'single'
@@ -114,7 +138,13 @@ export function describeKeyConfidence(info, { showKey = true, showCamelot = true
   }
 
   let tempoText = '';
-  if (tempoClass === 'double' || tempoClass === 'half' || tempoClass === 'other') {
+  if (userTempo) {
+    const autoBpm = formatTempoValue(info?.autoTempo);
+    tempoText =
+      autoBpm && Math.abs((info.autoTempo ?? 0) - (info.tempo ?? 0)) >= 0.1
+        ? `BPM set by you · Spotify detected ${autoBpm} BPM`
+        : 'BPM set by you';
+  } else if (tempoClass === 'double' || tempoClass === 'half' || tempoClass === 'other') {
     const reading = tempoClass === 'other' ? '' : `, ${tempoClass}-time`;
     tempoText = `The other analysis reads the tempo as ${formatTempoValue(info.altTempo)} BPM${reading}`;
   }

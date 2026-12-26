@@ -1,8 +1,13 @@
 import { debounce } from './utils/dom.ts';
 import { initStyles } from './ui/styles.ts';
 import { disposeKeyPopover, initKeyPopover } from './ui/popover.ts';
+import {
+  closeHeaderPopover,
+  disposeHeaderPopover,
+  initHeaderPopover,
+} from './ui/headerPopover.tsx';
 import { CONFIG, loadConfig } from './config.ts';
-import { openSettings } from './ui/settings.ts';
+import { openSettings } from './ui/settings.tsx';
 import { initTrackDb } from './data/trackCache.ts';
 import { initProductState } from './spotify/client.ts';
 import { cancelTrackInfoQueue, queueTrackInfo, setAddInfoToTrack } from './spotify/queue.ts';
@@ -25,7 +30,7 @@ import {
 import { registerDownloadMenu } from './download/menu.ts';
 import { disposeDownloadProgress } from './download/progress.ts';
 import { clearFilter, initKeyFilter } from './tracklist/filter.ts';
-import { registerSetBuilderMenu } from './setbuilder/builder.ts';
+import { registerSetBuilderMenu } from './setbuilder/builder.tsx';
 import { registerSetlistMenu } from './setbuilder/setlist.ts';
 import { clearContextCache } from './spotify/contextTracks.ts';
 import { compareVersions } from './spotify/bridge.ts';
@@ -41,7 +46,8 @@ export function startupApisReady(spicetify: any = (globalThis as any).Spicetify)
     spicetify?.showNotification &&
     spicetify?.Platform?.History?.listen &&
     spicetify?.Menu?.Item &&
-    spicetify?.ContextMenu?.Item,
+    spicetify?.ContextMenu?.Item &&
+    spicetify?.React?.createElement,
   );
 }
 
@@ -124,12 +130,14 @@ async function start() {
   initStyles();
   registerDispose(tryOptional('key filter', () => initKeyFilter()));
   registerDispose(tryOptional('key popover', () => initKeyPopover()));
+  registerDispose(tryOptional('header popover', () => initHeaderPopover()));
 
-  // Navigation aborts stale queue fetches, clears context cache, and resets manual key filters.
+  // Navigation aborts stale queue fetches, clears page context cache (keeping loaded external crates warm), and resets manual key filters.
   // Keep stylesheet rule lookup cache warm across routes; only clear per-container group layouts.
   const unlistenHistory = Spicetify.Platform.History.listen(() => {
+    closeHeaderPopover();
     cancelTrackInfoQueue();
-    clearContextCache();
+    clearContextCache({ keepSources: true });
     clearFilter({ keepMatchNowPlaying: true });
     GridCoordinator.clearGroupCache();
   });
@@ -340,6 +348,7 @@ async function start() {
     cancelTrackInfoQueue();
     disposeDownloadProgress();
     disposeKeyPopover();
+    disposeHeaderPopover();
     unmountNowPlaying();
     resetColumnState();
     listWatches.forEach((watch) => watch.stop());

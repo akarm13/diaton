@@ -26,8 +26,8 @@ const HEAD_SAMPLE = 5;
 export const SOURCE_TRACK_CAP = 2000;
 /** The URI Liked Songs goes by as a source. */
 export const LIKED_SONGS_URI = 'spotify:collection:tracks';
-// Loaded sources kept for reuse. Each is up to SOURCE_TRACK_CAP tracks, so only the last few.
-const MAX_CACHED_SOURCES = 3;
+// Loaded sources kept for reuse across drawer sessions and multi-crate pools.
+const MAX_CACHED_SOURCES = 10;
 
 let cache = null; // { key, tracks }
 const sourceCache = new Map(); // uri -> tracks
@@ -321,7 +321,7 @@ export async function loadContextTracks({ onProgress, signal }: any = {}) {
   let tracks = [];
   try {
     tracks = await fromClient(pathname, { signal });
-  } catch (error) {
+  } catch (error: any) {
     if (error?.name === 'AbortError' || signal?.aborted) throw error;
     console.warn('Diaton: could not read the full list, using rendered rows', error);
   }
@@ -387,7 +387,7 @@ async function withTrackInfo(list, { onProgress, signal }: any = {}) {
       chunk.forEach((id, index) => {
         if (infos[index]) infoById.set(id, infos[index]);
       });
-    } catch (error) {
+    } catch (error: any) {
       if (error?.name === 'AbortError' || signal?.aborted) throw error;
       hadBatchError = true;
       console.warn('Diaton: metadata batch failed', error);
@@ -494,10 +494,17 @@ export async function loadSourceTracks(
   return enriched;
 }
 
+/** Return already-cached tracks for `uri` if loaded in this session, or `null` if not yet loaded. */
+export function getCachedSourceTracks(uri: string): any[] | null {
+  return sourceCache.get(uri) ?? null;
+}
+
 /** Called when the page changes, cache is cleared, or the user asks for fresh data. */
-export function clearContextCache() {
+export function clearContextCache({ keepSources = false }: { keepSources?: boolean } = {}) {
   cache = null;
-  sourceCache.clear();
+  if (!keepSources) {
+    sourceCache.clear();
+  }
 }
 
 function classifyPlaylistItemKind(uri: string): 'track' | 'episode' | 'local' | 'other' {
@@ -628,4 +635,4 @@ export async function loadPlaylistRawSnapshot(playlistUri, { signal }: any = {})
   };
 }
 
-onCacheCleared(clearContextCache);
+onCacheCleared(() => clearContextCache());

@@ -2,7 +2,12 @@
  * Just enough of `Spicetify` for Diaton's real modules to run in a plain page. Imported before
  * anything from `src/`, so it is in place when those modules first read it.
  */
+import * as React from 'react';
+import { createPortal } from 'react-dom';
+import { createRoot, type Root } from 'react-dom/client';
 import { PLAYLIST, TRACKS, uriOf } from './demo.ts';
+
+let modalRoot: Root | null = null;
 
 const storage = new Map<string, string>();
 
@@ -45,9 +50,13 @@ const contents = TRACKS.map((track) => ({
   },
   Queue: { nextTracks: [{ contextTrack: { uri: uriOf(TRACKS[1]) } }] },
   showNotification: () => {},
+  React,
+  ReactDOM: { createRoot, createPortal },
   // A plain stand-in for the client's modal, so the settings dialog can be rendered.
   PopupModal: {
-    display: ({ title, content }: { title: string; content: HTMLElement }) => {
+    display: ({ title, content }: { title: string; content: any }) => {
+      modalRoot?.unmount();
+      modalRoot = null;
       document.querySelector('.sc-modal')?.remove();
       const modal = document.createElement('div');
       modal.className = 'sc-modal';
@@ -56,11 +65,23 @@ const contents = TRACKS.map((track) => ({
       const heading = document.createElement('h2');
       heading.className = 'sc-modal__title';
       heading.textContent = title;
-      card.append(heading, content);
+      card.appendChild(heading);
+      if (typeof Node !== 'undefined' && content instanceof Node) {
+        card.appendChild(content);
+      } else {
+        const mount = document.createElement('div');
+        card.appendChild(mount);
+        modalRoot = createRoot(mount);
+        modalRoot.render(content);
+      }
       modal.appendChild(card);
       document.body.appendChild(modal);
     },
-    hide: () => document.querySelector('.sc-modal')?.remove(),
+    hide: () => {
+      modalRoot?.unmount();
+      modalRoot = null;
+      document.querySelector('.sc-modal')?.remove();
+    },
   },
 };
 
