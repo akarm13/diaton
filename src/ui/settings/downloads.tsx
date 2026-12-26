@@ -51,6 +51,16 @@ async function resolveFolderPermission(handle: any): Promise<string> {
   return writable ? 'granted' : 'prompt';
 }
 
+const JOB_STATUS_LABELS: Record<string, string> = {
+  downloaded: 'saved',
+  exists: 'already saved',
+  running: 'downloading',
+  queued: 'queued',
+  needs_selection: 'choose version',
+  error: 'failed',
+  failed: 'failed',
+};
+
 function RecentJobItem({ job, onMutated }: { job: any; onMutated: () => void }) {
   const { useState } = getReact();
   const [copyText, setCopyText] = useState('Copy link');
@@ -62,13 +72,14 @@ function RecentJobItem({ job, onMutated }: { job: any; onMutated: () => void }) 
   const isError = job.status === 'failed' || job.status === 'error';
   const isOk = job.status === 'downloaded' || job.status === 'exists';
   const statusClass = `crate-download__status${isError ? ' crate-status--err' : isOk ? ' crate-status--ok' : ''}`;
+  const statusText = JOB_STATUS_LABELS[job.status] || String(job.status || '').replace(/_/g, ' ');
 
   return (
     <div className="crate-download">
       <span className="crate-download__name" title={job.file || name}>
         {name}
       </span>
-      <span className={statusClass}>{job.status}</span>
+      <span className={statusClass}>{statusText}</span>
       <div className="crate-download__actions">
         {job.saved_locally && job.file ? (
           <button
@@ -86,6 +97,7 @@ function RecentJobItem({ job, onMutated }: { job: any; onMutated: () => void }) 
           <button
             type="button"
             className="crate-btn"
+            aria-label={`${copyText} for ${name}`}
             onClick={async () => {
               try {
                 await navigator.clipboard.writeText(link);
@@ -184,7 +196,7 @@ function RecentDownloads({
   }
 
   if (reloadToken === 0) {
-    return <div className="crate-downloads" />;
+    return null;
   }
 
   return (
@@ -260,66 +272,75 @@ function FolderRow() {
         : 'Browser downloads';
 
   return (
-    <RowShell
-      label="Downloads folder"
-      hint="Where finished files are written. Left empty, they go to the browser instead."
-    >
-      <span className="crate-row__hint">{statusLabel}</span>
-      {supported && handle ? (
-        <span
-          className={`crate-row__hint ${permission === 'granted' ? 'crate-status--ok' : 'crate-status--warn'}`}
-        >
-          {permission === 'granted' ? 'Granted' : 'Needs access'}
+    <div className="crate-row crate-folder-row">
+      <div className="crate-folder-row__top">
+        <div className="crate-row__text">
+          <div className="crate-row__label">Downloads folder</div>
+          <div className="crate-row__hint">
+            Where finished files are written. Left empty, they go to the browser instead.
+          </div>
+        </div>
+      </div>
+      <div className="crate-folder-row__controls">
+        <span className={`crate-row__hint${errorText ? ' crate-status--err' : ''}`}>
+          {statusLabel}
         </span>
-      ) : null}
-      {supported && handle && permission !== 'granted' ? (
+        {supported && handle ? (
+          <span
+            className={`crate-row__hint ${permission === 'granted' ? 'crate-status--ok' : 'crate-status--warn'}`}
+          >
+            {permission === 'granted' ? 'Granted' : 'Needs access'}
+          </span>
+        ) : null}
+        {supported && handle && permission !== 'granted' ? (
+          <button
+            type="button"
+            className="crate-btn"
+            onClick={async () => {
+              try {
+                setErrorText(null);
+                await folderApi.ensureWritable(handle, { request: true });
+                setReloadTick((n) => n + 1);
+              } catch (error: any) {
+                if (error?.name !== 'AbortError') setErrorText(error?.message || String(error));
+              }
+            }}
+          >
+            Grant
+          </button>
+        ) : null}
         <button
           type="button"
           className="crate-btn"
+          disabled={!supported}
           onClick={async () => {
             try {
               setErrorText(null);
-              await folderApi.ensureWritable(handle, { request: true });
+              const picked = await folderApi.chooseFolder();
+              await folderApi.ensureWritable(picked, { request: true });
               setReloadTick((n) => n + 1);
             } catch (error: any) {
               if (error?.name !== 'AbortError') setErrorText(error?.message || String(error));
             }
           }}
         >
-          Grant
+          {handle ? 'Change' : 'Choose'}
         </button>
-      ) : null}
-      <button
-        type="button"
-        className="crate-btn"
-        disabled={!supported}
-        onClick={async () => {
-          try {
-            setErrorText(null);
-            const picked = await folderApi.chooseFolder();
-            await folderApi.ensureWritable(picked, { request: true });
-            setReloadTick((n) => n + 1);
-          } catch (error: any) {
-            if (error?.name !== 'AbortError') setErrorText(error?.message || String(error));
-          }
-        }}
-      >
-        {handle ? 'Change' : 'Choose'}
-      </button>
-      {supported && handle ? (
-        <button
-          type="button"
-          className="crate-btn crate-btn--ghost"
-          onClick={async () => {
-            setErrorText(null);
-            await folderApi.forgetFolder();
-            setReloadTick((n) => n + 1);
-          }}
-        >
-          Clear
-        </button>
-      ) : null}
-    </RowShell>
+        {supported && handle ? (
+          <button
+            type="button"
+            className="crate-btn crate-btn--ghost"
+            onClick={async () => {
+              setErrorText(null);
+              await folderApi.forgetFolder();
+              setReloadTick((n) => n + 1);
+            }}
+          >
+            Clear
+          </button>
+        ) : null}
+      </div>
+    </div>
   );
 }
 
@@ -345,6 +366,10 @@ function TidalSignInHelp({ onSignedIn }: { onSignedIn: () => void }) {
       }
       if (Date.now() - started < SIGN_IN_TIMEOUT_MS) {
         timer = setTimeout(poll, SIGN_IN_POLL_MS);
+      } else {
+        setBusy(false);
+        setPendingUrl(null);
+        setErrorText('Sign-in timed out. Try again when ready.');
       }
     };
 
@@ -491,11 +516,13 @@ function SetupChecklist({
   const { useEffect, useState } = getReact();
   const [status, setStatus] = useState<any>(null);
   const [checking, setChecking] = useState(true);
+  const [checkError, setCheckError] = useState<string | null>(null);
   const [checkCount, setCheckCount] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
     setChecking(true);
+    setCheckError(null);
     helperStatus()
       .then((next) => {
         if (cancelled) return;
@@ -503,23 +530,44 @@ function SetupChecklist({
         setChecking(false);
         if (next.ready) onHelperReady();
       })
-      .catch(() => {
-        if (!cancelled) setChecking(false);
+      .catch((error: any) => {
+        if (!cancelled) {
+          setCheckError(error?.message || 'Could not reach the download helper.');
+          setChecking(false);
+        }
       });
     return () => {
       cancelled = true;
     };
   }, [format, endpoint, token, checkCount]);
 
-  if (checking || !status) {
+  const refresh = () => setCheckCount((n) => n + 1);
+
+  if (checking) {
     return (
-      <div className="crate-setup">
+      <div className="crate-setup" role="status">
         <p className="crate-row__hint">Checking the download helper…</p>
       </div>
     );
   }
 
-  const refresh = () => setCheckCount((n) => n + 1);
+  if (!status || checkError) {
+    return (
+      <div className="crate-setup" role="alert">
+        <div className="crate-setup__title crate-status--err">Could not check downloads</div>
+        <p className="crate-row__hint">
+          {checkError || 'The download helper check failed unexpectedly.'}
+        </p>
+        <div className="crate-setup__actions">
+          <button type="button" className="crate-btn" onClick={refresh}>
+            Check again
+          </button>
+          <ExternalLink label="Setup guide" href={HELPER_GUIDE_URL} />
+        </div>
+      </div>
+    );
+  }
+
   const titleText = !status.ready
     ? 'Set up downloads'
     : status.outdated
@@ -615,11 +663,11 @@ export function DownloadsTab({
       <RecentDownloads configured={configured} reloadToken={recentReload} />
 
       <details
-        className="crate-advanced"
+        className="crate-details crate-advanced"
         open={advancedOpen}
         onToggle={(event) => setAdvancedOpen((event.currentTarget as HTMLDetailsElement).open)}
       >
-        <summary className="crate-advanced__summary">Advanced: use a remote bridge</summary>
+        <summary className="crate-details__summary">Advanced: use a remote bridge</summary>
         <p className="crate-row__hint">
           Leave the URL empty to use the helper on this computer. Set it to run downloads on another
           machine.
@@ -635,7 +683,7 @@ export function DownloadsTab({
           }}
         />
         {isInsecureEndpoint(config.endpoint) ? (
-          <div className="crate-warning">
+          <div className="crate-warning" role="alert">
             Non-HTTPS bridge URL sends your token in plain text. Use HTTPS or localhost.
           </div>
         ) : null}

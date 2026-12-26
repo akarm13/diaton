@@ -163,17 +163,24 @@ test('popover inline editor rescues an XX keyless badge and edits an existing tr
     const pop = document.getElementById('crate-popover')!;
     assert.ok(pop && !pop.hidden, 'clicking XX chip should open keyless editor popover');
 
-    const keySelect = pop.querySelector<HTMLSelectElement>(
-      'select[aria-label="Override musical key"]',
-    )!;
+    const keySelect = pop.querySelector<HTMLElement>('[aria-label="Override musical key"]')!;
     const bpmInput = pop.querySelector<HTMLInputElement>('input[aria-label="Override BPM"]')!;
     assert.ok(keySelect && bpmInput);
 
-    keySelect.value = '8A';
-    bpmInput.value = '128.4';
+    // Out-of-range BPM shows inline validation instead of silently failing, and hover drift keeps editor open.
+    document.body.dispatchEvent(new win.MouseEvent('mouseout', { bubbles: true }) as any);
+    assert.equal(pop.hidden, false, 'mouseout must not close popover while editing');
+
+    bpmInput.value = '15';
     const saveBtn = Array.from(pop.querySelectorAll('button')).find(
       (b) => b.textContent === 'Save',
     )!;
+    saveBtn.click();
+    const errEl = pop.querySelector<HTMLElement>('.crate-popover__editor-err')!;
+    assert.equal(errEl.hidden, false, 'out-of-range BPM must show inline validation message');
+
+    (keySelect as any).value = '8A';
+    bpmInput.value = '128.4';
     saveBtn.click();
     await new Promise((r) => setTimeout(r, 20));
 

@@ -123,10 +123,10 @@ function ensureLayoutStyles() {
     .crateSeparateCol {
       display: flex;
       align-items: center;
-      justify-content: center;
-      padding: 0 6px;
+      justify-content: flex-start;
+      padding: 0 var(--crate-col-px, 6px);
       box-sizing: border-box;
-      justify-self: center;
+      justify-self: stretch;
       flex-shrink: 0;
       min-width: 0;
       z-index: 10;

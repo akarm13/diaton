@@ -30,6 +30,12 @@ export function createChip(code, label: any = code, options: any = {}) {
     const mark = el('span', 'crate-chip__mark', '?');
     mark.setAttribute('aria-hidden', 'true');
     chip.appendChild(mark);
+    if (!CONFIG.keyPopover && !options.title) {
+      chip.title = "Spotify's two key analyses disagree on this track";
+    }
+  }
+  if (options.title) {
+    chip.title = String(options.title);
   }
 
   if (style) {

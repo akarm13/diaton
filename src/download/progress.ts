@@ -89,7 +89,7 @@ interface QueuedEntry {
 }
 
 const DEFAULT_AUTO_HIDE_MS = 4000;
-const DEFAULT_FAILED_AUTO_HIDE_MS = 8000;
+const DEFAULT_FAILED_AUTO_HIDE_MS = 0;
 
 function createInitialState(): DownloadProgressSnapshot {
   return {
@@ -242,7 +242,11 @@ function ensurePill(): HTMLElement | null {
   cancel.className = 'crate-btn crate-btn--ghost crate-btn--small crate-dl-pill__cancel';
   cancel.textContent = 'Cancel';
   cancel.addEventListener('click', () => {
-    cancelActiveDownloads();
+    if (state.active) {
+      cancelActiveDownloads();
+    } else {
+      dismissDownloadProgress();
+    }
   });
 
   root.appendChild(body);
@@ -276,6 +280,7 @@ function syncPill() {
     detailEl.textContent = state.currentTitle
       ? `${state.stage} · ${state.currentTitle}`
       : state.stage;
+    if (cancelBtnEl.textContent !== 'Cancel') cancelBtnEl.textContent = 'Cancel';
     cancelBtnEl.hidden = false;
     cancelBtnEl.disabled = false;
   } else if (state.stage === 'Cancelled') {
@@ -284,9 +289,18 @@ function syncPill() {
     detailEl.textContent = summaryText(state);
     cancelBtnEl.hidden = true;
   } else if (state.stage === 'Completed') {
-    countsEl.textContent = `Downloads complete (${state.done} of ${state.total})`;
+    countsEl.textContent =
+      state.failed > 0
+        ? `Downloads finished (${state.failed} failed)`
+        : `Downloads complete (${state.done} of ${state.total})`;
     detailEl.textContent = summaryText(state);
-    cancelBtnEl.hidden = true;
+    if (state.failed > 0) {
+      if (cancelBtnEl.textContent !== 'Dismiss') cancelBtnEl.textContent = 'Dismiss';
+      cancelBtnEl.hidden = false;
+      cancelBtnEl.disabled = false;
+    } else {
+      cancelBtnEl.hidden = true;
+    }
   } else {
     countsEl.textContent = '';
     detailEl.textContent = '';
@@ -323,6 +337,9 @@ function scheduleAutoHide() {
   clearAutoHideTimer();
   pillVisibleWhileIdle = true;
   const delay = state.failed > 0 ? lastFailedAutoHideMs : lastAutoHideMs;
+  if (state.failed > 0 && delay <= 0) {
+    return;
+  }
   autoHideTimer = setTimeout(() => {
     autoHideTimer = null;
     pillVisibleWhileIdle = false;
@@ -334,6 +351,14 @@ function scheduleAutoHide() {
   if (typeof (autoHideTimer as any)?.unref === 'function') {
     (autoHideTimer as any).unref();
   }
+}
+
+export function dismissDownloadProgress() {
+  if (state.active) return;
+  clearAutoHideTimer();
+  pillVisibleWhileIdle = false;
+  state.stage = 'Idle';
+  emit();
 }
 
 function resolveBatchIfDone(batch: BatchRecord) {

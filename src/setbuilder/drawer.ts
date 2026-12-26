@@ -1,10 +1,13 @@
 import { closeActiveDropdown } from '../ui/dropdown.ts';
+import { dismissAllPopovers, ESCAPE_PRIORITY, pushEscapeHandler } from '../ui/overlays.ts';
 import { syncSpotifyTypography } from '../ui/tokens.ts';
 import { el } from '../utils/dom.ts';
 
 const DRAWER_WIDTH_KEY = 'crate-drawer-width';
+const DEFAULT_DRAWER_WIDTH = 480;
 const MIN_DRAWER_WIDTH = 380;
 const MAX_DRAWER_WIDTH = 760;
+const KEYBOARD_RESIZE_STEP = 20;
 
 /**
  * Measure Spotify's top global bar and bottom Now Playing bar so the drawer docks cleanly below
@@ -140,9 +143,9 @@ export function closeDrawer() {
   const current = active;
   active = null;
 
-  if (typeof document !== 'undefined') {
-    document.removeEventListener('keydown', current.onKeyDown, true);
-  }
+  current.removeEscape?.();
+  current.cleanupResizeDrag?.();
+
   if (
     typeof window !== 'undefined' &&
     typeof window.removeEventListener === 'function' &&
@@ -184,6 +187,7 @@ export function openDrawer({
   footer = null,
   onClose,
 }: any = {}) {
+  dismissAllPopovers();
   if (active) closeDrawer();
 
   const previousFocus =
@@ -196,45 +200,73 @@ export function openDrawer({
   root.tabIndex = -1;
 
   syncSpotifyTypography();
-  const savedWidth = readSavedDrawerWidth();
-  if (savedWidth && root.style?.setProperty) {
-    root.style.setProperty('--crate-drawer-width', `${savedWidth}px`);
+  let currentWidth = readSavedDrawerWidth() || DEFAULT_DRAWER_WIDTH;
+  if (root.style?.setProperty) {
+    root.style.setProperty('--crate-drawer-width', `${currentWidth}px`);
   }
 
-  // Subtle left-edge drag handle so users can widen or narrow the drawer freely.
+  // Subtle left-edge drag & keyboard handle so users can widen or narrow the drawer freely.
   const resizer = el('div', 'crate-drawer__resizer');
   resizer.setAttribute('role', 'separator');
   resizer.setAttribute('aria-orientation', 'vertical');
   resizer.setAttribute('aria-label', 'Resize panel');
+  resizer.setAttribute('aria-valuemin', String(MIN_DRAWER_WIDTH));
+  resizer.setAttribute('aria-valuemax', String(MAX_DRAWER_WIDTH));
+  resizer.setAttribute('aria-valuenow', String(currentWidth));
+  resizer.tabIndex = 0;
+
+  const applyDrawerWidth = (rawNext: number, persist = false) => {
+    const maxAllowed =
+      typeof window !== 'undefined' && window.innerWidth
+        ? Math.min(MAX_DRAWER_WIDTH, Math.round(window.innerWidth * 0.82))
+        : MAX_DRAWER_WIDTH;
+    const clamped = Math.max(MIN_DRAWER_WIDTH, Math.min(maxAllowed, Math.round(rawNext)));
+    currentWidth = clamped;
+    root.style?.setProperty?.('--crate-drawer-width', `${clamped}px`);
+    resizer.setAttribute('aria-valuenow', String(clamped));
+    if (persist) saveDrawerWidth(clamped);
+  };
+
+  let activeDragStop: (() => void) | null = null;
   resizer.addEventListener('pointerdown', (event: any) => {
-    if (event.button !== 0 || typeof window === 'undefined') return;
+    if (event.button !== 0 || typeof window === 'undefined' || !window.addEventListener) return;
     event.preventDefault();
+    activeDragStop?.();
     const startX = event.clientX;
     const startWidth =
       typeof root.getBoundingClientRect === 'function'
-        ? root.getBoundingClientRect().width
-        : savedWidth || 480;
+        ? root.getBoundingClientRect().width || currentWidth
+        : currentWidth;
     root.classList?.add('crate-drawer--resizing');
 
     const onMove = (moveEvent: any) => {
-      const maxAllowed = Math.min(MAX_DRAWER_WIDTH, Math.round((window.innerWidth || 1280) * 0.82));
-      const next = Math.max(
-        MIN_DRAWER_WIDTH,
-        Math.min(maxAllowed, Math.round(startWidth + (startX - moveEvent.clientX))),
-      );
-      root.style?.setProperty?.('--crate-drawer-width', `${next}px`);
+      applyDrawerWidth(startWidth + (startX - moveEvent.clientX), false);
     };
-    const onUp = () => {
+    const onStop = () => {
+      activeDragStop = null;
       root.classList?.remove('crate-drawer--resizing');
       window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
-      if (typeof root.getBoundingClientRect === 'function') {
-        const finalWidth = Math.round(root.getBoundingClientRect().width);
-        if (finalWidth >= MIN_DRAWER_WIDTH) saveDrawerWidth(finalWidth);
-      }
+      window.removeEventListener('pointerup', onStop);
+      window.removeEventListener('pointercancel', onStop);
+      saveDrawerWidth(currentWidth);
     };
+    activeDragStop = onStop;
     window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointerup', onStop);
+    window.addEventListener('pointercancel', onStop);
+  });
+
+  resizer.addEventListener('keydown', (event: any) => {
+    if (event.key === 'ArrowLeft') {
+      event.preventDefault();
+      applyDrawerWidth(currentWidth + KEYBOARD_RESIZE_STEP, true);
+    } else if (event.key === 'ArrowRight') {
+      event.preventDefault();
+      applyDrawerWidth(currentWidth - KEYBOARD_RESIZE_STEP, true);
+    } else if (event.key === 'Home') {
+      event.preventDefault();
+      applyDrawerWidth(DEFAULT_DRAWER_WIDTH, true);
+    }
   });
 
   const head = el('div', 'crate-drawer__head');
@@ -283,20 +315,24 @@ export function openDrawer({
   // Into the drawer, so Tab starts from its first control and not from the page behind it.
   focusOf(root);
 
-  const onKeyDown = (event) => {
-    if (event.key !== 'Escape') return;
-    event.preventDefault();
-    event.stopPropagation();
-    event.stopImmediatePropagation?.();
+  const removeEscape = pushEscapeHandler(ESCAPE_PRIORITY.DRAWER, () => {
+    // Yield if Spotify's native modal is currently open in front of the drawer.
+    if (
+      typeof document !== 'undefined' &&
+      document.querySelector?.('.GenericModal, .main-trackCreditsModal-container, .sc-modal')
+    ) {
+      return false;
+    }
     closeDrawer();
-  };
-  document.addEventListener('keydown', onKeyDown, true);
+    return true;
+  });
 
   active = {
     root,
     controller,
     onClose,
-    onKeyDown,
+    removeEscape,
+    cleanupResizeDrag: () => activeDragStop?.(),
     onResize,
     previousFocus,
   };

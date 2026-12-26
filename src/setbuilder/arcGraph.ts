@@ -95,7 +95,7 @@ export function createArcGraph(
   const svg = svgEl('svg', {
     viewBox: `0 0 ${VIEW_W} ${VIEW_H}`,
     class: 'crate-arc-graph__svg',
-    role: 'img',
+    role: onSelectTrack ? 'group' : 'img',
     'aria-label': `Set tempo curve ${spanLabel}${clashIndices.size > 0 ? `, ${clashIndices.size} rough transitions highlighted` : ''}`,
   });
 
@@ -133,6 +133,7 @@ export function createArcGraph(
     const cy = yForBpm(tempos[i]);
     const hue = CONFIG.camelot ? chipStyle(track?.camelot)?.fill : null;
 
+    const labelText = `${i + 1}. ${track?.title || ''}${track?.camelot ? ` (${track.camelot})` : ''}${tempos[i] ? ` · ${Math.round(tempos[i]!)} BPM` : ''}${isClash ? ' — transition clash' : ''}`;
     const dot = svgEl('circle', {
       cx: cx.toFixed(1),
       cy: cy.toFixed(1),
@@ -143,16 +144,40 @@ export function createArcGraph(
       dot.setAttribute('style', `fill:${hue}`);
     }
     const titleNode = svgEl('title');
-    titleNode.textContent = `${i + 1}. ${track?.title || ''}${track?.camelot ? ` (${track.camelot})` : ''}${tempos[i] ? ` · ${Math.round(tempos[i]!)} BPM` : ''}${isClash ? ' — transition clash' : ''}`;
-    dot.appendChild(titleNode);
+    titleNode.textContent = labelText;
 
     if (onSelectTrack) {
-      dot.addEventListener('click', (event) => {
+      const nodeGroup = svgEl('g', {
+        class: 'crate-arc-graph__node',
+        role: 'button',
+        tabindex: '0',
+        'aria-label': labelText,
+      });
+      const hit = svgEl('circle', {
+        cx: cx.toFixed(1),
+        cy: cy.toFixed(1),
+        r: 12,
+        class: 'crate-arc-graph__hit',
+      });
+      nodeGroup.appendChild(hit);
+      nodeGroup.appendChild(dot);
+      nodeGroup.appendChild(titleNode);
+      nodeGroup.addEventListener('click', (event) => {
         event.stopPropagation();
         onSelectTrack(track, i);
       });
+      nodeGroup.addEventListener('keydown', (event: any) => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          event.stopPropagation();
+          onSelectTrack(track, i);
+        }
+      });
+      svg.appendChild(nodeGroup);
+    } else {
+      dot.appendChild(titleNode);
+      svg.appendChild(dot);
     }
-    svg.appendChild(dot);
   }
 
   wrap.appendChild(svg);

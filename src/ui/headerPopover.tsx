@@ -14,7 +14,8 @@ import {
   toggleFilter,
   toggleMatchNowPlaying,
 } from '../tracklist/filter.ts';
-import { ICON_FILTER, ICON_SET } from './icons.ts';
+import { ICON_SET } from './icons.ts';
+import { ESCAPE_PRIORITY, pushEscapeHandler, registerPopoverDismisser } from './overlays.ts';
 import { getReact } from './settings/controls.tsx';
 import { chipStyle } from './tokens.ts';
 
@@ -33,6 +34,7 @@ const BPM_PRESETS: ReadonlyArray<{ label: string; min: number; max: number }> = 
   { label: '118–126', min: 118, max: 126 },
   { label: '126–134', min: 126, max: 134 },
   { label: '135–145', min: 135, max: 145 },
+  { label: '145–160', min: 145, max: 160 },
   { label: '160–178', min: 160, max: 178 },
 ];
 
@@ -45,11 +47,16 @@ function readNowPlayingFilterSeed(): { code: string | null; tempo: number | null
   if (!code) return { code: null, tempo: null, label: 'Match Now Playing' };
   const parsed = keyFromCamelot(code);
   const written = parsed ? keyName(parsed.key, parsed.mode) : '';
-  const keyText = CONFIG.camelot ? code : written || code;
+  const keyText =
+    CONFIG.key && CONFIG.camelot && written
+      ? `${written} · ${code}`
+      : CONFIG.camelot
+        ? code
+        : written || code;
   return {
     code,
     tempo,
-    label: `Match Now Playing (${keyText}${tempo ? ` · ${Math.round(tempo)}` : ''})`,
+    label: `Match Now Playing (${keyText}${tempo ? ` · ${Math.round(tempo)} BPM` : ''})`,
   };
 }
 
@@ -155,8 +162,14 @@ export function HeaderFilterPanel({ onClose }: { onClose: () => void }) {
 
       <div className="crate-popover__section">Filter by key</div>
       <div className="crate-hpop__wheel" role="group" aria-label="Camelot wheel key filter">
-        {renderWheelRow(MINOR_CODES)}
-        {renderWheelRow(MAJOR_CODES)}
+        <div className="crate-hpop__wheel-group">
+          <span className="crate-hpop__wheel-tag">Minor</span>
+          {renderWheelRow(MINOR_CODES)}
+        </div>
+        <div className="crate-hpop__wheel-group">
+          <span className="crate-hpop__wheel-tag">Major</span>
+          {renderWheelRow(MAJOR_CODES)}
+        </div>
       </div>
 
       <div className="crate-popover__section">Filter by BPM</div>
@@ -214,9 +227,9 @@ export function HeaderFilterPanel({ onClose }: { onClose: () => void }) {
         />
         <button
           type="button"
-          className={`crate-drawer__pill${filter.halfDouble ? ' crate-drawer__pill--active' : ''}`}
+          className="crate-btn crate-btn--small crate-btn--toggle"
           aria-pressed={filter.halfDouble}
-          title="Include half-time and double-time matches"
+          title="Include half-time and double-time matches when a BPM filter is active"
           onClick={() => applyCustomBpm(!filter.halfDouble)}
         >
           ½× / 2×
@@ -248,7 +261,13 @@ let containerEl: HTMLElement | null = null;
 let reactRoot: any = null;
 let activeAnchor: HTMLElement | null = null;
 let stopFloating: (() => void) | null = null;
+let removeEscape: (() => void) | null = null;
 let controller: AbortController | null = null;
+
+function triggerForHeader(headerEl: HTMLElement | null): HTMLElement | null {
+  if (!headerEl) return null;
+  return headerEl.querySelector?.<HTMLElement>('.crateHeaderCol__trigger') ?? headerEl;
+}
 
 function positionHeaderPopover() {
   if (!containerEl || containerEl.hidden || !activeAnchor || !activeAnchor.isConnected) {
@@ -273,23 +292,33 @@ function positionHeaderPopover() {
         if (activeAnchor !== anchor || !pop || pop.hidden) return;
         pop.style.left = `${Math.round(x)}px`;
         pop.style.top = `${Math.round(y)}px`;
+        pop.style.visibility = '';
       })
-      .catch(() => {});
+      .catch(() => {
+        if (pop?.style) pop.style.visibility = '';
+      });
     return;
   }
 
   containerEl.style.top = `${Math.round(rect.bottom + 6)}px`;
-  containerEl.style.left = `${Math.max(8, Math.round(rect.right - 280))}px`;
+  containerEl.style.left = `${Math.max(8, Math.round(rect.right - 360))}px`;
 }
 
-export function closeHeaderPopover() {
+export function closeHeaderPopover({ restoreFocus = false }: { restoreFocus?: boolean } = {}) {
+  removeEscape?.();
+  removeEscape = null;
   if (stopFloating) {
     stopFloating();
     stopFloating = null;
   }
+  const prevTrigger = triggerForHeader(activeAnchor);
   if (activeAnchor) {
     activeAnchor.removeAttribute('aria-expanded');
     activeAnchor.removeAttribute('aria-controls');
+  }
+  if (prevTrigger && prevTrigger !== activeAnchor) {
+    prevTrigger.setAttribute('aria-expanded', 'false');
+    prevTrigger.removeAttribute('aria-controls');
   }
   activeAnchor = null;
   if (reactRoot) {
@@ -302,14 +331,24 @@ export function closeHeaderPopover() {
     containerEl.hidden = true;
     containerEl.textContent = '';
   }
+  if (restoreFocus && prevTrigger?.isConnected) {
+    try {
+      prevTrigger.focus?.();
+    } catch {}
+  }
 }
 
-export function openHeaderPopover(headerEl: HTMLElement) {
+registerPopoverDismisser(() => closeHeaderPopover());
+
+export function openHeaderPopover(
+  headerEl: HTMLElement,
+  { focusInside = false }: { focusInside?: boolean } = {},
+) {
   const ReactDOM = (globalThis as any).Spicetify?.ReactDOM;
   if (!ReactDOM?.createRoot && typeof ReactDOM?.render !== 'function') return;
 
   if (activeAnchor === headerEl && containerEl && !containerEl.hidden) {
-    closeHeaderPopover();
+    closeHeaderPopover({ restoreFocus: focusInside });
     return;
   }
 
@@ -320,17 +359,31 @@ export function openHeaderPopover(headerEl: HTMLElement) {
     containerEl.id = HEADER_POPOVER_ID;
     containerEl.className = 'crate-popover crate-hpop';
     containerEl.setAttribute('role', 'dialog');
-    containerEl.setAttribute('aria-label', `Diaton ${ICON_FILTER ? 'filter' : 'controls'}`);
+    containerEl.setAttribute('aria-label', 'Diaton filter and set tools');
     containerEl.tabIndex = -1;
     document.body.appendChild(containerEl);
   }
 
   activeAnchor = headerEl;
+  const trigger = triggerForHeader(headerEl);
   headerEl.setAttribute('aria-expanded', 'true');
   headerEl.setAttribute('aria-controls', HEADER_POPOVER_ID);
+  if (trigger && trigger !== headerEl) {
+    trigger.setAttribute('aria-expanded', 'true');
+    trigger.setAttribute('aria-controls', HEADER_POPOVER_ID);
+  }
+  if (typeof getComputedStyle === 'function' && containerEl.style) {
+    containerEl.style.visibility = 'hidden';
+  }
   containerEl.hidden = false;
 
-  const element = <HeaderFilterPanel onClose={closeHeaderPopover} />;
+  removeEscape = pushEscapeHandler(ESCAPE_PRIORITY.POPOVER, () => {
+    if (!containerEl || containerEl.hidden) return false;
+    closeHeaderPopover({ restoreFocus: true });
+    return true;
+  });
+
+  const element = <HeaderFilterPanel onClose={() => closeHeaderPopover()} />;
   if (typeof ReactDOM.createRoot === 'function') {
     reactRoot = ReactDOM.createRoot(containerEl);
     reactRoot.render(element);
@@ -344,6 +397,18 @@ export function openHeaderPopover(headerEl: HTMLElement) {
   } else {
     positionHeaderPopover();
   }
+
+  if (focusInside) {
+    queueMicrotask(() => {
+      if (!containerEl || containerEl.hidden) return;
+      const firstControl = containerEl.querySelector<HTMLElement>(
+        'button:not([disabled]), input:not([disabled])',
+      );
+      try {
+        (firstControl ?? containerEl).focus?.();
+      } catch {}
+    });
+  }
 }
 
 export function initHeaderPopover() {
@@ -351,13 +416,33 @@ export function initHeaderPopover() {
   controller = new AbortController();
   const { signal } = controller;
 
+  const isEventInsidePopover = (event: Event, target: Element) => {
+    if (!containerEl || containerEl.hidden) return false;
+    if (containerEl.contains(target)) return true;
+    const path = typeof event.composedPath === 'function' ? event.composedPath() : [];
+    return path.includes(containerEl);
+  };
+
+  const onOutsidePointerOrMenu = (event: Event) => {
+    if (!containerEl || containerEl.hidden) return;
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    if (isEventInsidePopover(event, target)) return;
+    if (activeAnchor && activeAnchor.contains(target) && event.type !== 'contextmenu') return;
+    closeHeaderPopover();
+  };
+
+  document.addEventListener('pointerdown', onOutsidePointerOrMenu, { capture: true, signal });
+  document.addEventListener('contextmenu', onOutsidePointerOrMenu, { capture: true, signal });
+  window.addEventListener?.('blur', () => closeHeaderPopover(), { signal } as any);
+
   document.addEventListener(
     'click',
     (event) => {
       const target = event.target;
       if (!(target instanceof Element)) return;
 
-      if (containerEl && !containerEl.hidden && containerEl.contains(target)) {
+      if (isEventInsidePopover(event, target)) {
         return;
       }
 
@@ -366,7 +451,7 @@ export function initHeaderPopover() {
         if (headerCol && !event.shiftKey && !event.altKey) {
           event.preventDefault();
           event.stopPropagation();
-          openHeaderPopover(headerCol);
+          openHeaderPopover(headerCol, { focusInside: event.detail === 0 });
           return;
         }
       }
@@ -376,20 +461,6 @@ export function initHeaderPopover() {
       }
     },
     { signal },
-  );
-
-  document.addEventListener(
-    'keydown',
-    (event) => {
-      if (event.key === 'Escape' && containerEl && !containerEl.hidden) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        const prev = activeAnchor;
-        closeHeaderPopover();
-        prev?.focus?.();
-      }
-    },
-    { capture: true, signal },
   );
 
   return disposeHeaderPopover;

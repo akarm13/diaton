@@ -1,5 +1,16 @@
 import { CONFIG, saveConfig, COLUMN_WIDTH_MIN, COLUMN_WIDTH_MAX } from '../../config.ts';
 import { setColumnWidth } from '../../tracklist/column.ts';
+import { createDropdown, type DropdownOption } from '../dropdown.ts';
+
+let controlSeq = 0;
+function useControlId(prefix: string): string {
+  const { useRef } = getReact();
+  const idRef = useRef<string>('');
+  if (!idRef.current) {
+    idRef.current = `crate-ctl-${prefix}-${++controlSeq}`;
+  }
+  return idRef.current;
+}
 
 /**
  * Lazy runtime accessor for Spotify's global React instance so importing settings modules never
@@ -19,18 +30,30 @@ export function Section({ title }: { title: string }) {
 export function RowShell({
   label,
   hint,
+  controlId,
+  className = '',
   disabled = false,
   children,
 }: {
   label: string;
   hint?: string;
+  controlId?: string;
+  className?: string;
   disabled?: boolean;
   children?: React.ReactNode;
 }) {
   return (
-    <div className={`crate-row${disabled ? ' crate-row--disabled' : ''}`}>
+    <div
+      className={`crate-row${disabled ? ' crate-row--disabled' : ''}${className ? ` ${className}` : ''}`}
+    >
       <div className="crate-row__text">
-        <div className="crate-row__label">{label}</div>
+        {controlId ? (
+          <label className="crate-row__label" htmlFor={controlId}>
+            {label}
+          </label>
+        ) : (
+          <div className="crate-row__label">{label}</div>
+        )}
         {hint ? <div className="crate-row__hint">{hint}</div> : null}
       </div>
       <div className="crate-row__control">{children}</div>
@@ -51,15 +74,20 @@ export function ToggleRow({
   disabled?: boolean;
   onToggle: (next: boolean) => void;
 }) {
+  const id = useControlId('toggle');
   return (
-    <RowShell label={label} hint={hint} disabled={disabled}>
+    <RowShell label={label} hint={hint} controlId={id} disabled={disabled}>
       <button
+        id={id}
         type="button"
         className="crate-switch"
         role="switch"
         aria-checked={Boolean(checked)}
         aria-label={label}
-        onClick={() => onToggle(!checked)}
+        disabled={disabled}
+        onClick={() => {
+          if (!disabled) onToggle(!checked);
+        }}
       />
     </RowShell>
   );
@@ -121,6 +149,12 @@ export function ChoiceRow<T = any>({
                 } else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') {
                   event.preventDefault();
                   pickIndex((index - 1 + options.length) % options.length, true);
+                } else if (event.key === 'Home') {
+                  event.preventDefault();
+                  pickIndex(0, true);
+                } else if (event.key === 'End') {
+                  event.preventDefault();
+                  pickIndex(options.length - 1, true);
                 }
               }}
             >
@@ -133,7 +167,7 @@ export function ChoiceRow<T = any>({
   );
 }
 
-/** Native dropdown select matching `.crate-field`, with optional per-option hint text. */
+/** Custom dark-themed listbox dropdown replacing native `<select>` for cross-platform contrast. */
 export function SelectRow({
   label,
   hint,
@@ -147,21 +181,53 @@ export function SelectRow({
   options: ReadonlyArray<ChoiceOption<string>>;
   onSelect: (next: string) => void;
 }) {
+  const { useEffect, useRef } = getReact();
+  const id = useControlId('select');
+  const hostRef = useRef<HTMLDivElement | null>(null);
+  const triggerRef = useRef<any>(null);
+  const onSelectRef = useRef(onSelect);
+  onSelectRef.current = onSelect;
   const activeHint = options.find((opt) => opt.value === value)?.hint || hint;
+  const ddOptions: DropdownOption[] = options.map((opt) => ({
+    value: opt.value,
+    label: opt.label,
+    hint: opt.hint,
+  }));
+  const optionsSig = ddOptions.map((o) => `${o.value}\u0000${o.label}`).join('\u0001');
+
+  useEffect(() => {
+    const host = hostRef.current;
+    if (!host) return;
+    host.textContent = '';
+    const controller = new AbortController();
+    const trigger = createDropdown({
+      id,
+      ariaLabel: label,
+      options: ddOptions,
+      value,
+      searchable: false,
+      onChange: (next) => onSelectRef.current(next),
+      signal: controller.signal,
+    });
+    triggerRef.current = trigger;
+    host.appendChild(trigger);
+    return () => {
+      controller.abort();
+      triggerRef.current = null;
+    };
+  }, [id, label]);
+
+  useEffect(() => {
+    if (triggerRef.current?.updateOptions) {
+      triggerRef.current.updateOptions(ddOptions, value);
+    } else if (triggerRef.current && triggerRef.current.value !== value) {
+      triggerRef.current.value = value;
+    }
+  }, [optionsSig, value]);
+
   return (
-    <RowShell label={label} hint={activeHint}>
-      <select
-        className="crate-field crate-select"
-        aria-label={label}
-        value={value}
-        onChange={(event) => onSelect(event.currentTarget.value)}
-      >
-        {options.map((option) => (
-          <option key={option.value} value={option.value}>
-            {option.label}
-          </option>
-        ))}
-      </select>
+    <RowShell label={label} hint={activeHint} controlId={id}>
+      <div ref={hostRef} style={{ minWidth: '210px' }} />
     </RowShell>
   );
 }
@@ -176,6 +242,7 @@ export function WidthRow({
   onCommitted?: (applied: number) => void;
 }) {
   const { useEffect, useRef } = getReact();
+  const id = useControlId('width');
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -183,6 +250,7 @@ export function WidthRow({
   }, [value]);
 
   const commit = () => {
+    if (disabled) return;
     const raw = inputRef.current?.value ?? String(value);
     const applied = setColumnWidth(raw, { persist: true });
     if (applied != null) {
@@ -198,9 +266,11 @@ export function WidthRow({
     <RowShell
       label="Column width"
       hint={`Width of the Diaton column, ${COLUMN_WIDTH_MIN}–${COLUMN_WIDTH_MAX} px.`}
+      controlId={id}
       disabled={disabled}
     >
       <input
+        id={id}
         ref={inputRef}
         type="number"
         className="crate-field"
@@ -209,6 +279,7 @@ export function WidthRow({
         step={1}
         defaultValue={String(value)}
         aria-label="Column width"
+        disabled={disabled}
         style={{ width: 'var(--crate-field-w-sm)', textAlign: 'right' }}
         onBlur={commit}
         onKeyDown={(event) => {
@@ -235,6 +306,7 @@ export function TextRow({
   onCommit: (cleaned: string) => void;
 }) {
   const { useEffect, useRef } = getReact();
+  const id = useControlId('text');
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -251,8 +323,9 @@ export function TextRow({
   };
 
   return (
-    <RowShell label={label} hint={hint}>
+    <RowShell label={label} hint={hint} controlId={id}>
       <input
+        id={id}
         ref={inputRef}
         type={password ? 'password' : 'text'}
         className="crate-field"
@@ -323,7 +396,7 @@ export function CommandLine({ command }: { command: string }) {
       <button
         type="button"
         className="crate-btn crate-btn--ghost"
-        aria-label={`Copy ${command}`}
+        aria-label={copyLabel === 'Copy' ? `Copy ${command}` : `${copyLabel}: ${command}`}
         onClick={() => {
           void handleCopy();
         }}

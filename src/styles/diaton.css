@@ -25,16 +25,54 @@
   display: block;
   min-width: 0;
   max-width: 100%;
-  padding-inline-end: var(--crate-s2);
+  padding-inline-end: var(--crate-s1);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.crateHeaderCol__trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 2px var(--crate-s1) 2px 0;
+  border: 0;
+  border-radius: var(--crate-r-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  cursor: pointer;
+}
+.crateHeaderCol__trigger .crateheader {
+  padding-inline-end: 0;
+}
+.crateHeaderCol__trigger:focus-visible {
+  outline: 2px solid var(--crate-text);
+  outline-offset: 2px;
+}
+.crateHeaderCol__chevron {
+  display: inline-flex;
+  flex: 0 0 auto;
+  opacity: 0.65;
+  transition:
+    opacity var(--crate-dur) var(--crate-ease),
+    transform var(--crate-dur) var(--crate-ease);
 }
 .crateHeaderCol {
   cursor: pointer;
 }
 .crateHeaderCol:hover .crateheader {
   color: var(--crate-text);
+}
+.crateHeaderCol:hover .crateHeaderCol__chevron,
+.crateHeaderCol[data-filter-active='true'] .crateHeaderCol__chevron {
+  opacity: 1;
+}
+.crateHeaderCol[data-filter-active='true'] .crateHeaderCol__chevron {
+  color: var(--crate-accent);
 }
 .crateHeaderCol[data-filter-active='true'] .crateheader,
 .crateHeaderCol[title] .crateheader {
@@ -173,8 +211,8 @@
 /* The text block takes the slack, which pushes Diaton's values to the card's right edge while
      keeping artwork and text together on the left. */
 .crate-np-info {
-  flex: 1 1 96px;
-  min-width: 72px;
+  flex: 1 1 140px;
+  min-width: 120px;
 }
 .crate-np-info > * {
   min-width: 0;
@@ -222,6 +260,9 @@
 }
 .crate-np__meta {
   position: relative;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   padding-inline-start: var(--crate-s2);
   font-size: var(--crate-fs-body);
   font-weight: var(--crate-fw-regular);
@@ -292,21 +333,6 @@
     display: none;
   }
 }
-@media (max-width: 1620px) {
-  .crate-nextup__word {
-    display: none;
-  }
-}
-@media (max-width: 1260px) {
-  .crate-np__meta {
-    display: none;
-  }
-}
-@media (max-width: 980px) {
-  .crate-nextup {
-    display: none;
-  }
-}
 
 /* --- compatible-key filter ------------------------------------------------ */
 
@@ -344,6 +370,7 @@
   max-width: var(--crate-popover-max-w);
   max-height: calc(100vh - var(--crate-s4));
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: var(--crate-s3);
   border: 1px solid var(--crate-border);
   border-radius: var(--crate-r-md);
@@ -414,10 +441,19 @@
 }
 .crate-popover__dot {
   fill: var(--crate-muted);
+  stroke: var(--crate-ink-on-text);
+  stroke-opacity: 0.65;
+  stroke-width: 1;
 }
 .crate-popover__dot--tonic {
   stroke: var(--crate-ink-on-text);
-  stroke-width: 1.5;
+  stroke-opacity: 1;
+  stroke-width: 1.75;
+}
+.crate-popover__dot--tonic-black {
+  stroke: var(--crate-text);
+  stroke-opacity: 1;
+  stroke-width: 1.75;
 }
 .crate-popover__notes-line {
   display: flex;
@@ -432,6 +468,16 @@
   letter-spacing: 0.02em;
   word-spacing: 0.2em;
   white-space: pre;
+}
+.crate-popover__notes--grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  flex: 1 1 auto;
+  text-align: center;
+  font-size: var(--crate-fs-small);
+  letter-spacing: 0;
+  word-spacing: 0;
+  white-space: nowrap;
 }
 .crate-btn--done {
   color: var(--crate-status-ok);
@@ -510,7 +556,7 @@
 }
 .crate-popover__note {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: var(--crate-s1);
   margin-top: var(--crate-s3);
   color: var(--crate-muted);
@@ -519,6 +565,7 @@
 }
 .crate-popover__note svg {
   flex: 0 0 auto;
+  margin-top: 2px;
 }
 .crate-popover__disagree {
   margin-top: var(--crate-s1);
@@ -532,11 +579,13 @@
 /* The "?" on a badge whose two analyses disagree. It is text in the badge's own ink, so it works
      in every badge style and theme; regular weight keeps it a footnote to the key, not part of it. */
 .crate-chip__mark {
+  margin-inline-start: 2px;
+  opacity: 0.72;
   font-weight: var(--crate-fw-regular);
 }
 /* The dot badge spaces its dot from its label with a gap, which would push the mark away too. */
 .crate-chip--dot .crate-chip__mark {
-  margin-inline-start: calc(-1 * var(--crate-s1));
+  margin-inline-start: -2px;
 }
 /* The popover's note can run to two sentences: what the other analysis says about the key, then
      about the tempo. One under the other, beside the icon. */
@@ -568,12 +617,16 @@
 /* --- settings tabs, live preview & dependent rows -------------------------- */
 
 .crate-tabs {
+  position: sticky;
+  top: 0;
+  z-index: 3;
   display: flex;
   gap: 2px;
-  padding: 3px;
+  padding: 4px;
   margin-bottom: var(--crate-s4);
   border-radius: var(--crate-r-md);
-  background: var(--crate-surface-segmented);
+  background-color: var(--crate-surface);
+  background-image: linear-gradient(var(--crate-surface-segmented), var(--crate-surface-segmented));
   font-family: var(--crate-font);
 }
 .crate-tab {
@@ -825,10 +878,13 @@
   display: flex;
   align-items: center;
   gap: var(--crate-s2);
+  width: 100%;
   max-width: 100%;
 }
 .crate-code {
+  flex: 1 1 auto;
   min-width: 0;
+  box-sizing: border-box;
   /* Commands wrap rather than scroll, so the whole thing is readable before it is copied. */
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -928,6 +984,15 @@
   color: var(--crate-muted);
   font-size: var(--crate-fs-body);
   line-height: 1.5;
+}
+.crate-picker__entry {
+  display: flex;
+  align-items: center;
+  gap: var(--crate-s2);
+}
+.crate-picker__entry > .crate-picker__item {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 .crate-picker__item {
   display: flex;
@@ -1050,6 +1115,11 @@
 .crate-drawer--resizing .crate-drawer__resizer {
   background: var(--crate-border-strong);
 }
+.crate-drawer__resizer:focus-visible {
+  background: var(--crate-border-strong);
+  outline: 2px solid var(--crate-text);
+  outline-offset: -2px;
+}
 /* The panel takes focus when it opens only as a starting point for Tab; it is not a control. */
 .crate-drawer:focus {
   outline: none;
@@ -1121,6 +1191,7 @@
 .crate-drawer__body {
   flex: 1 1 auto;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: var(--crate-s3) var(--crate-s4);
   display: flex;
   flex-direction: column;
@@ -1153,6 +1224,8 @@
   gap: var(--crate-s1);
   max-height: 24vh;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-bottom: var(--crate-s1);
   color: var(--crate-muted);
   font-size: var(--crate-fs-body);
   line-height: 1.4;
@@ -1212,6 +1285,19 @@
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
+.crate-drawer__label-meta {
+  font-weight: var(--crate-fw-medium);
+  letter-spacing: normal;
+  text-transform: none;
+}
+.crate-builder__source-tag {
+  color: var(--crate-muted);
+  font-size: var(--crate-fs-micro);
+  font-weight: var(--crate-fw-medium);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .crate-btn--small {
   min-height: var(--crate-btn-h-sm);
   padding: 0 var(--crate-s2);
@@ -1250,24 +1336,22 @@
 }
 
 /* Suggestions: key, track, an aligned stats column, then quiet actions. */
-/* The artist gives way first; the move only truncates once the artist is gone. */
+/* Move badge stays compact and legible; artist takes remaining space and truncates with title tooltip. */
 .crate-suggest__move {
   display: inline-flex;
-  flex: 0 1 auto;
+  flex: 0 0 auto;
   align-items: center;
   gap: 3px;
   min-width: 0;
   color: var(--crate-text);
 }
 .crate-suggest__move > span:last-child {
-  overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
-.crate-suggest__move + .crate-track__artist {
-  flex: 0 1000 auto;
+.crate-suggest__move ~ .crate-track__artist {
+  flex: 1 1 auto;
 }
-.crate-suggest__move + .crate-track__artist::before {
+.crate-suggest__move ~ .crate-track__artist::before {
   content: '· ';
   color: var(--crate-muted);
 }
@@ -1290,7 +1374,7 @@
   flex: 0 0 auto;
   flex-direction: column;
   align-items: flex-end;
-  min-width: 72px;
+  min-width: 54px;
   font-variant-numeric: tabular-nums;
   line-height: 1.3;
 }
@@ -1374,7 +1458,7 @@
   justify-content: space-between;
   gap: var(--crate-s2);
   min-height: var(--crate-row-h);
-  padding: var(--crate-s2) var(--crate-s3);
+  padding: var(--crate-s2);
   border: 0;
   border-radius: var(--crate-r-md);
   background: transparent;
@@ -1407,8 +1491,18 @@
   line-height: 1.4;
 }
 .crate-drawer__seam--rough {
-  color: var(--crate-status-err);
+  color: var(--crate-status-warn);
   font-weight: var(--crate-fw-medium);
+}
+.crate-drawer__seam-text {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--crate-s1);
+  min-width: 0;
+}
+.crate-drawer__seam-icon {
+  display: inline-flex;
+  flex: 0 0 auto;
 }
 .crate-drawer__actions {
   display: inline-flex;
@@ -1471,22 +1565,34 @@
   inset-inline-end: var(--crate-s2);
   top: 50%;
   transform: translateY(-50%);
-  padding-inline-start: var(--crate-s2);
+  padding: 2px var(--crate-s1);
   border-radius: var(--crate-r-sm);
-  background: var(--crate-surface);
-  box-shadow: -8px 0 10px var(--crate-surface);
+  background-color: var(--crate-surface);
+  background-image: linear-gradient(var(--crate-hover), var(--crate-hover));
   opacity: 0;
   pointer-events: none;
   transition: opacity var(--crate-dur) var(--crate-ease);
 }
 .crate-plan__row:hover > .crate-picker__meta,
-.crate-plan__row:focus-within > .crate-picker__meta {
+.crate-plan__row:focus-within > .crate-picker__meta,
+.crate-plan__row:hover > .crate-plan__flag,
+.crate-plan__row:focus-within > .crate-plan__flag {
   opacity: 0;
 }
 .crate-plan__row:hover > .crate-plan__tools,
 .crate-plan__row:focus-within > .crate-plan__tools {
   opacity: 1;
   pointer-events: auto;
+}
+@media (hover: none) {
+  .crate-plan__tools {
+    position: static;
+    transform: none;
+    padding: 0;
+    background: transparent;
+    opacity: 1;
+    pointer-events: auto;
+  }
 }
 .crate-plan__tool[aria-pressed='true'] {
   color: var(--crate-accent);
@@ -1525,7 +1631,7 @@
 .crate-builder__energy {
   flex: 0 0 auto;
   gap: 2px;
-  padding: 2px;
+  padding: 4px;
   border-radius: var(--crate-r-md);
   background: var(--crate-surface-segmented);
 }
@@ -1554,19 +1660,23 @@
   min-width: 120px;
   height: var(--crate-btn-h-sm);
   padding: 0 var(--crate-s2);
-  border: 1px solid var(--crate-border);
+  border: 1px solid var(--crate-border-control);
   border-radius: var(--crate-r-sm);
   background: var(--crate-surface-field);
   color: var(--crate-text);
   font-family: var(--crate-font);
   font-size: var(--crate-fs-small);
-  outline: none;
   transition:
     border-color var(--crate-dur) var(--crate-ease),
     background-color var(--crate-dur) var(--crate-ease);
 }
-.crate-builder__filter:focus {
-  border-color: var(--crate-border-strong);
+.crate-builder__filter:hover {
+  border-color: var(--crate-text);
+}
+.crate-builder__filter:focus-visible {
+  outline: 2px solid var(--crate-text);
+  outline-offset: 2px;
+  border-color: var(--crate-text);
   background: var(--crate-hover-strong);
 }
 .crate-builder__filter::placeholder {
@@ -1637,6 +1747,44 @@
   font-size: var(--crate-fs-small);
 }
 
+.crate-builder__sticky-controls {
+  position: sticky;
+  top: calc(-1 * var(--crate-s3));
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: var(--crate-s2);
+  padding: var(--crate-s2) 0;
+  background: var(--crate-surface);
+  border-bottom: 1px solid var(--crate-border);
+}
+.crate-builder__foot {
+  display: flex;
+  flex-direction: column;
+  gap: var(--crate-s2);
+  width: 100%;
+}
+.crate-builder__foot-name {
+  display: flex;
+  align-items: center;
+  gap: var(--crate-s2);
+  width: 100%;
+}
+.crate-builder__name-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: var(--crate-btn-h-sm);
+  height: var(--crate-btn-h-sm);
+  padding: 0 var(--crate-s2);
+  font-size: var(--crate-fs-small);
+}
+.crate-builder__foot-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--crate-s2);
+  width: 100%;
+}
 /* Custom dark-themed searchable dropdown (powered by @floating-ui/dom). */
 .crate-dropdown__trigger {
   display: flex;
@@ -1646,7 +1794,7 @@
   width: 100%;
   min-height: var(--crate-btn-h);
   padding: 0 var(--crate-s3);
-  border: 1px solid var(--crate-border);
+  border: 1px solid var(--crate-border-control);
   border-radius: var(--crate-r-md);
   background: var(--crate-surface-field);
   color: var(--crate-text);
@@ -1704,16 +1852,17 @@
   box-sizing: border-box;
   height: var(--crate-btn-h-sm);
   padding: 0 var(--crate-s2);
-  border: 1px solid var(--crate-border);
+  border: 1px solid var(--crate-border-control);
   border-radius: var(--crate-r-sm);
   background: var(--crate-surface-field);
   color: var(--crate-text);
   font-family: var(--crate-font);
   font-size: var(--crate-fs-body);
-  outline: none;
 }
-.crate-dropdown__search:focus {
-  border-color: var(--crate-border-strong);
+.crate-dropdown__search:focus-visible {
+  outline: 2px solid var(--crate-text);
+  outline-offset: 2px;
+  border-color: var(--crate-text);
   background: var(--crate-hover-strong);
 }
 .crate-dropdown__search::placeholder {
@@ -1722,6 +1871,7 @@
 .crate-dropdown__list {
   flex: 1 1 auto;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: var(--crate-s1);
   display: flex;
   flex-direction: column;
@@ -1772,27 +1922,6 @@
   font-size: var(--crate-fs-small);
 }
 
-.crate-source__select {
-  width: 100%;
-  min-height: var(--crate-btn-h);
-  padding: 0 var(--crate-s3);
-  border: 0;
-  border-radius: var(--crate-r-md);
-  color-scheme: dark;
-  background: var(--crate-surface-field);
-  color: var(--crate-text);
-  font-family: var(--crate-font);
-  font-size: var(--crate-fs-body);
-  cursor: pointer;
-}
-.crate-source__select option {
-  background-color: var(--crate-surface);
-  color: var(--crate-text);
-}
-.crate-source__select:focus-visible {
-  outline: 2px solid var(--crate-text);
-  outline-offset: 2px;
-}
 .crate-source__line > .crate-picker__meta {
   white-space: normal;
 }
@@ -1859,9 +1988,20 @@
   font-size: var(--crate-fs-small);
 }
 .crate-plan__options-chevron {
+  display: inline-flex;
+  align-items: center;
   flex: 0 0 auto;
   color: var(--crate-muted);
+  transition: transform var(--crate-dur) var(--crate-ease);
+}
+.crate-plan__options-chevron--open {
+  transform: rotate(180deg);
+}
+.crate-plan__reorder-hint {
+  margin: 0;
+  color: var(--crate-muted);
   font-size: var(--crate-fs-small);
+  line-height: 1.35;
 }
 .crate-plan__options-panel {
   display: flex;
@@ -1891,7 +2031,7 @@
   display: flex;
   flex-wrap: nowrap;
   gap: 2px;
-  padding: 2px;
+  padding: 4px;
   border-radius: var(--crate-r-md);
   background: var(--crate-surface-segmented);
 }
@@ -2064,6 +2204,9 @@
   flex: 0 0 auto;
 }
 
+.crate-popover--editing {
+  min-width: 276px;
+}
 .crate-popover__edit-btn {
   margin-left: auto;
   flex: 0 0 auto;
@@ -2089,18 +2232,29 @@
 .crate-popover__editor-key {
   flex: 1 1 auto;
   min-width: 0;
+  min-height: var(--crate-btn-h-sm);
   height: var(--crate-btn-h-sm);
   padding: 0 var(--crate-s2);
+  border-radius: var(--crate-r-sm);
   font-size: var(--crate-fs-small);
 }
 .crate-popover__editor-bpm {
   width: 68px;
   flex: 0 0 68px;
+  min-height: var(--crate-btn-h-sm);
   height: var(--crate-btn-h-sm);
   padding: 0 var(--crate-s1);
   font-size: var(--crate-fs-small);
   font-variant-numeric: tabular-nums;
   text-align: right;
+}
+.crate-popover__editor-err {
+  color: var(--crate-status-err);
+  font-size: var(--crate-fs-small);
+  line-height: 1.35;
+}
+.crate-popover__editor-err[hidden] {
+  display: none;
 }
 .crate-popover__tap {
   min-width: 44px;
@@ -2114,8 +2268,8 @@
 }
 
 .crate-hpop {
-  min-width: 300px;
-  max-width: 328px;
+  min-width: 356px;
+  max-width: 388px;
 }
 .crate-hpop__inner {
   display: flex;
@@ -2133,36 +2287,62 @@
   flex-direction: column;
   gap: var(--crate-s1);
 }
+.crate-hpop__wheel-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.crate-hpop__wheel-tag {
+  color: var(--crate-muted);
+  font-size: var(--crate-fs-micro);
+  font-weight: var(--crate-fw-medium);
+  line-height: 1.2;
+}
 .crate-hpop__wheel-row {
   display: grid;
   grid-template-columns: repeat(12, minmax(0, 1fr));
-  gap: 3px;
+  gap: var(--crate-s1);
 }
 .crate-hpop__key {
-  height: 22px;
+  position: relative;
+  height: 26px;
   padding: 0;
   border: 1px solid transparent;
   border-radius: var(--crate-r-sm);
   background: var(--crate-chip-hue, var(--crate-surface-chip-muted));
   color: var(--crate-chip-ink, var(--crate-text));
   font-family: var(--crate-font);
-  font-size: 10px;
+  font-size: var(--crate-fs-micro);
   font-weight: var(--crate-fw-bold);
   font-variant-numeric: tabular-nums;
   cursor: pointer;
   transition:
     opacity var(--crate-dur) var(--crate-ease),
+    filter var(--crate-dur) var(--crate-ease),
     transform var(--crate-dur) var(--crate-ease);
 }
-.crate-hpop__key--selected {
+.crate-hpop__key:focus-visible {
   outline: 2px solid var(--crate-text);
   outline-offset: 1px;
+  z-index: 2;
+}
+.crate-hpop__key--selected {
+  box-shadow:
+    inset 0 0 0 2px var(--crate-ink-on-text),
+    0 0 0 1.5px var(--crate-text);
+  z-index: 1;
 }
 .crate-hpop__key--compat {
   border-color: var(--crate-text);
 }
 .crate-hpop__key--dim {
-  opacity: var(--crate-dim-opacity);
+  opacity: 0.72;
+  filter: saturate(0.32);
+}
+.crate-hpop .crate-drawer__pill {
+  min-height: var(--crate-btn-h-sm);
+  padding: 0 var(--crate-s2);
+  font-size: var(--crate-fs-small);
 }
 .crate-hpop__presets {
   display: flex;
@@ -2176,6 +2356,7 @@
 }
 .crate-hpop__bpm-input {
   width: 68px;
+  min-height: var(--crate-btn-h-sm);
   height: var(--crate-btn-h-sm);
   padding: 0 var(--crate-s2);
   font-size: var(--crate-fs-small);
@@ -2205,6 +2386,15 @@
   flex-wrap: wrap;
   gap: var(--crate-s1);
   margin-top: var(--crate-s2);
+}
+.crate-audition__mix-status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--crate-s1);
+  margin-inline-start: auto;
+  color: var(--crate-accent);
+  font-size: var(--crate-fs-small);
+  font-weight: var(--crate-fw-medium);
 }
 
 .crate-draft-banner {
@@ -2258,6 +2448,19 @@
   stroke-linecap: round;
   stroke-linejoin: round;
 }
+.crate-arc-graph__node {
+  cursor: pointer;
+  outline: none;
+}
+.crate-arc-graph__hit {
+  fill: transparent;
+  stroke: transparent;
+}
+.crate-arc-graph__node:focus-visible .crate-arc-graph__hit {
+  fill: var(--crate-hover-strong);
+  stroke: var(--crate-text);
+  stroke-width: 1.5;
+}
 .crate-arc-graph__dot {
   fill: var(--crate-accent);
   stroke: var(--crate-surface);
@@ -2283,7 +2486,7 @@
 .crate-plan__bridge-list {
   display: flex;
   flex-direction: column;
-  gap: var(--crate-s1);
+  gap: var(--crate-s2);
   padding: var(--crate-s2);
   border: 1px solid var(--crate-border);
   border-radius: var(--crate-r-md);
@@ -2297,10 +2500,18 @@
 }
 .crate-plan__bridge-desc {
   display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+.crate-plan__bridge-head {
+  display: flex;
   align-items: center;
   gap: var(--crate-s2);
   min-width: 0;
-  flex: 1 1 auto;
+  width: 100%;
 }
 .crate-plan__bridge-title {
   color: var(--crate-text);
@@ -2314,6 +2525,27 @@
   font-size: var(--crate-fs-micro);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.crate-folder-row {
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--crate-s2);
+}
+.crate-folder-row__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--crate-s3);
+}
+.crate-folder-row__controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--crate-s2);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -2322,18 +2554,27 @@
     animation: none;
   }
   [data-crate-uri].crate-dimmed,
+  [data-crate-uri].crate-dimmed .crate-chip,
+  .crateHeaderCol__chevron,
   .crate-header-grip::after,
   .crate-details__summary::after,
   .crate-picker__item,
   .crate-drawer,
+  .crate-drawer__resizer,
   .crate-drawer__close,
   .crate-drawer__pill,
   .crate-drawer__row,
+  .crate-builder__filter,
+  .crate-dropdown__trigger,
+  .crate-hpop__key,
   .crate-plan__options-toggle,
   .crate-plan__seg-btn,
   .crate-plan__tools,
   .crate-tab,
   .crate-dl-pill {
     transition: none;
+  }
+  .crate-hpop__key:active {
+    transform: none;
   }
 }

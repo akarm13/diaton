@@ -64,7 +64,7 @@ export function attachRowDrag(row, index, rows, { onDrop, scrollHost }: any) {
     mark(drag.target);
   };
 
-  row.addEventListener('pointerdown', (event) => {
+  const onPointerDown = (event: any) => {
     // Primary button only, and never from one of the row's own buttons.
     if (event.button > 0 || event.target?.closest?.('button')) return;
     drag = { y: event.clientY, active: false, target: index, rects: null, startScrollTop: 0 };
@@ -73,15 +73,15 @@ export function attachRowDrag(row, index, rows, { onDrop, scrollHost }: any) {
     } catch {
       // Without capture the drag still works while the pointer stays over the list.
     }
-  });
+  };
 
-  row.addEventListener('pointermove', (event) => {
+  const onPointerMove = (event: any) => {
     if (!drag) return;
     if (!drag.active) {
       if (Math.abs(event.clientY - drag.y) < DRAG_THRESHOLD) return;
       drag.active = true;
       drag.startScrollTop = scrollHost?.scrollTop ?? 0;
-      drag.rects = rows.map((node) => node.getBoundingClientRect());
+      drag.rects = rows.map((node: any) => node.getBoundingClientRect());
       row.classList.add('crate-plan__row--dragging');
     }
     event.preventDefault?.();
@@ -96,9 +96,9 @@ export function attachRowDrag(row, index, rows, { onDrop, scrollHost }: any) {
     } else {
       applyMove(pendingClientY);
     }
-  });
+  };
 
-  row.addEventListener('pointerup', () => {
+  const onPointerUp = () => {
     if (!drag) return;
     if (moveRaf && typeof cancelAnimationFrame === 'function') {
       cancelAnimationFrame(moveRaf);
@@ -108,7 +108,18 @@ export function attachRowDrag(row, index, rows, { onDrop, scrollHost }: any) {
     const { active, target } = drag;
     finish();
     if (active) onDrop(target);
-  });
+  };
 
+  row.addEventListener('pointerdown', onPointerDown);
+  row.addEventListener('pointermove', onPointerMove);
+  row.addEventListener('pointerup', onPointerUp);
   row.addEventListener('pointercancel', finish);
+
+  return () => {
+    finish();
+    row.removeEventListener?.('pointerdown', onPointerDown);
+    row.removeEventListener?.('pointermove', onPointerMove);
+    row.removeEventListener?.('pointerup', onPointerUp);
+    row.removeEventListener?.('pointercancel', finish);
+  };
 }

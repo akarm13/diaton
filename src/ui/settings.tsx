@@ -5,6 +5,7 @@ import { formatBpm, formatKeyLabel, formatMetaStats } from '../music/format.ts';
 import { camelotFromKey } from '../music/theory.ts';
 import { VERSION } from '../version.ts';
 import { keyIsUncertain } from './chip.ts';
+import { dismissAllPopovers } from './overlays.ts';
 import { chipStyle } from './tokens.ts';
 import {
   ActionRow,
@@ -152,7 +153,11 @@ function LivePreviewStrip({ config }: { config: typeof CONFIG }) {
             {stats.map((stat, index) => (
               <Spicetify.React.Fragment key={`${stat}-${index}`}>
                 <span className="crate-meta__item">{stat}</span>
-                {index < stats.length - 1 ? <span className="crate-meta__sep">·</span> : null}
+                {index < stats.length - 1 ? (
+                  <span className="crate-meta__sep" aria-hidden="true">
+                    ·
+                  </span>
+                ) : null}
               </Spicetify.React.Fragment>
             ))}
           </div>
@@ -272,6 +277,12 @@ export function SettingsDialog({ initialSection = null }: { initialSection?: str
                 } else if (event.key === 'ArrowLeft') {
                   event.preventDefault();
                   selectTab(tabDefs[(index - 1 + tabDefs.length) % tabDefs.length].id, true);
+                } else if (event.key === 'Home') {
+                  event.preventDefault();
+                  selectTab(tabDefs[0].id, true);
+                } else if (event.key === 'End') {
+                  event.preventDefault();
+                  selectTab(tabDefs[tabDefs.length - 1].id, true);
                 }
               }}
             >
@@ -288,7 +299,7 @@ export function SettingsDialog({ initialSection = null }: { initialSection?: str
       </div>
 
       {bannerIssue ? (
-        <div className="crate-health-banner">
+        <div className="crate-health-banner" role="status">
           <span className={worstHealth === 'err' ? 'crate-status--err' : 'crate-status--warn'}>
             {bannerIssue.text}
           </span>
@@ -372,8 +383,8 @@ export function SettingsDialog({ initialSection = null }: { initialSection?: str
         />
         <ConfigToggle
           field="hideWithMixing"
-          label="Hide when Spotify shows its own BPM and Key"
-          hint="Spotify's mixing view adds native BPM/Key columns. Diaton steps aside while they are visible."
+          label="Hide duplicate BPM in Spotify Mix view"
+          hint="When Spotify shows its own BPM and Key columns, Diaton hides BPM and narrows to the key badge and scale popover."
           onUpdateField={updateField}
         />
         <ConfigToggle
@@ -480,6 +491,7 @@ export function SettingsDialog({ initialSection = null }: { initialSection?: str
 }
 
 export function openSettings({ section: focus = null }: any = {}) {
+  dismissAllPopovers();
   Spicetify.PopupModal.display({
     title: `Diaton v${VERSION}`,
     content: <SettingsDialog initialSection={focus} />,

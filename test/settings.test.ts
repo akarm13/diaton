@@ -218,10 +218,13 @@ test('settings.tsx: tabs, keyboard roving focus, live preview reactivity, depend
       switchByLabel('Show Diaton in playlists').click();
     });
     assert.equal(CONFIG.playlist, false);
-    const separateRow = switchByLabel('Give Diaton its own column').closest('.crate-row')!;
+    const separateSwitch = switchByLabel('Give Diaton its own column');
+    const separateRow = separateSwitch.closest('.crate-row')!;
     const widthRowEl = widthInput.closest('.crate-row')!;
     assert.ok(separateRow.classList.contains('crate-row--disabled'));
     assert.ok(widthRowEl.classList.contains('crate-row--disabled'));
+    assert.equal(separateSwitch.disabled, true, 'disabled switch must carry native disabled attr');
+    assert.equal(widthInput.disabled, true, 'disabled width input must carry native disabled attr');
   } finally {
     document.removeEventListener('crate-config-changed', onCfg);
     resetTestEnv();
@@ -418,10 +421,10 @@ test('settings.tsx: Downloads tab renders setup checklist, recent jobs, format s
   await flushAsync();
   assert.equal(deletedId, 'a'.repeat(32));
 
-  // Changing format select updates CONFIG.downloadFormat and per-format hint.
-  const select = panel.querySelector<HTMLSelectElement>('select[aria-label="Download format"]')!;
+  // Changing format dropdown updates CONFIG.downloadFormat and per-format hint.
+  const select = panel.querySelector<HTMLElement>('[aria-label="Download format"]')!;
   await act(async () => {
-    select.value = 'aiff';
+    (select as any).value = 'aiff';
     select.dispatchEvent(new win.Event('change', { bubbles: true }) as any);
   });
   await flushAsync();

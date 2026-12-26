@@ -15,6 +15,7 @@ import {
   waitForJob,
 } from '../spotify/bridge.ts';
 import { isTrackUri, parseTrackId } from '../spotify/uri.ts';
+import { dismissAllPopovers, ESCAPE_PRIORITY, pushEscapeHandler } from '../ui/overlays.ts';
 import { openSettings } from '../ui/settings.tsx';
 import { el } from '../utils/dom.ts';
 import { ensureWritable, hasFileInFolder, loadFolder, writeIntoFolder } from './folder.ts';
@@ -317,27 +318,25 @@ export function chooseCandidate(job, { expectedDurationMs = null, signal = null 
   if (signal?.aborted) return Promise.resolve(null);
 
   return new Promise((resolve) => {
+    dismissAllPopovers();
     let settled = false;
+    let removeEscape: (() => void) | null = null;
+    let modalObserver: MutationObserver | null = null;
 
     const onAbort = () => finish(null);
 
-    const finish = (value) => {
+    const finish = (value: any, { hideModal = true } = {}) => {
       if (settled) return;
       settled = true;
-      if (typeof document !== 'undefined') {
-        document.removeEventListener('keydown', onKeyDown, true);
-      }
+      removeEscape?.();
+      removeEscape = null;
+      modalObserver?.disconnect();
+      modalObserver = null;
       signal?.removeEventListener?.('abort', onAbort);
-      Spicetify?.PopupModal?.hide?.();
-      resolve(value);
-    };
-
-    const onKeyDown = (event) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        event.stopPropagation();
-        finish(null);
+      if (hideModal) {
+        Spicetify?.PopupModal?.hide?.();
       }
+      resolve(value);
     };
 
     const container = el('div', 'crate-picker');
@@ -354,9 +353,9 @@ export function chooseCandidate(job, { expectedDurationMs = null, signal = null 
     );
 
     for (const candidate of job.candidates || []) {
-      const row = el('div', 'crate-picker__item');
-      row.setAttribute('role', 'button');
-      row.tabIndex = 0;
+      const entry = el('div', 'crate-picker__entry');
+      const row = el('button', 'crate-picker__item');
+      row.type = 'button';
 
       const left = el('div', 'crate-picker__title');
       const titleLine = el(
@@ -387,30 +386,23 @@ export function chooseCandidate(job, { expectedDurationMs = null, signal = null 
       if (metaParts.length > 0) {
         right.appendChild(el('span', 'crate-picker__meta', metaParts.join(' · ')));
       }
+      row.appendChild(right);
+      row.addEventListener('click', () => finish(candidate.id));
+      entry.appendChild(row);
 
       const tidalHref = candidate.url || (candidate.id != null ? tidalTrackUrl(candidate.id) : '');
       if (tidalHref) {
-        const link = el('a', 'crate-btn crate-btn--ghost', 'Open on Tidal');
+        const link = el('a', 'crate-btn crate-btn--ghost crate-btn--small', 'Open on Tidal');
         link.href = tidalHref;
         link.target = '_blank';
         link.rel = 'noopener noreferrer';
         link.addEventListener('click', (event) => {
           event.stopPropagation();
         });
-        right.appendChild(link);
+        entry.appendChild(link);
       }
 
-      row.appendChild(right);
-
-      const pick = () => finish(candidate.id);
-      row.addEventListener('click', pick);
-      row.addEventListener('keydown', (event) => {
-        if (event.key === 'Enter' || event.key === ' ') {
-          event.preventDefault();
-          pick();
-        }
-      });
-      container.appendChild(row);
+      container.appendChild(entry);
     }
 
     const footer = el('div', 'crate-drawer__actions');
@@ -420,11 +412,31 @@ export function chooseCandidate(job, { expectedDurationMs = null, signal = null 
     footer.appendChild(cancel);
     container.appendChild(footer);
 
-    if (typeof document !== 'undefined') {
-      document.addEventListener('keydown', onKeyDown, true);
-    }
+    removeEscape = pushEscapeHandler(ESCAPE_PRIORITY.MODAL, () => {
+      finish(null);
+      return true;
+    });
     signal?.addEventListener?.('abort', onAbort, { once: true });
     Spicetify.PopupModal.display({ title: 'Choose a version', content: container });
+
+    // Watch for Spotify's native modal × button or backdrop click detaching `container`,
+    // so external dismissal resolves `null` instead of deadlocking the download queue.
+    if (
+      typeof MutationObserver === 'function' &&
+      typeof document !== 'undefined' &&
+      document.body
+    ) {
+      let wasConnected = Boolean(container.isConnected);
+      modalObserver = new MutationObserver(() => {
+        if (settled) return;
+        if (container.isConnected) {
+          wasConnected = true;
+        } else if (wasConnected) {
+          finish(null, { hideModal: false });
+        }
+      });
+      modalObserver.observe(document.body, { childList: true, subtree: true });
+    }
   });
 }
 

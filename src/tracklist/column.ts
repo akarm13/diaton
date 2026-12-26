@@ -12,6 +12,10 @@ import { applyFilterToRow, getFilterState, isFilterActive, refreshFilter } from 
 
 const MIN_VIEWPORT_PX = 550;
 const MIXING_MAX_WIDTH = 96;
+const MIXING_FULL_KEY_WIDTH = 112;
+const MIXING_META_WIDTH = 140;
+const HEADER_CHEVRON_SVG =
+  '<svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5L6 7.5L9 4.5"/></svg>';
 const MAX_SHOWN_TRACKS = 5000;
 const DOCKED_CELL_CSS =
   'display:inline-flex;align-items:center;justify-content:center;min-width:110px;margin-right:14px;flex-shrink:0;z-index:10;';
@@ -44,7 +48,13 @@ export function resetColumnState() {
 }
 
 export function effectiveColumnWidth(width: any = CONFIG.columnWidth) {
-  return mixingHidesBpm ? Math.min(width, MIXING_MAX_WIDTH) : width;
+  if (!mixingHidesBpm) return width;
+  const cap = anyMetaFieldEnabled(CONFIG)
+    ? MIXING_META_WIDTH
+    : CONFIG.key && CONFIG.camelot
+      ? MIXING_FULL_KEY_WIDTH
+      : MIXING_MAX_WIDTH;
+  return Math.min(width, cap);
 }
 
 const isTooNarrow = () =>
@@ -159,6 +169,9 @@ export function setColumnWidth(px, { persist = true }: any = {}) {
   document.querySelectorAll<HTMLElement>('.crateSeparateCol').forEach((cell) => {
     cell.style.width = cell.style.minWidth = `${applied}px`;
   });
+  document.querySelectorAll<HTMLElement>('.crate-header-grip').forEach((grip) => {
+    grip.setAttribute('aria-valuenow', String(width));
+  });
   GridCoordinator.scheduleFit(true);
   return width;
 }
@@ -175,6 +188,9 @@ function attachResizeGrip(headerCol) {
   grip.setAttribute('role', 'separator');
   grip.setAttribute('aria-orientation', 'vertical');
   grip.setAttribute('aria-label', 'Resize Diaton column');
+  grip.setAttribute('aria-valuemin', String(clampColumnWidth(0) ?? 96));
+  grip.setAttribute('aria-valuemax', String(clampColumnWidth(9999) ?? 260));
+  grip.setAttribute('aria-valuenow', String(CONFIG.columnWidth));
   grip.tabIndex = 0;
 
   let dragging = false;
@@ -308,7 +324,16 @@ function ensureHeaderCell(headerRow: Element, { syncGrid = true }: any = {}) {
   let col = headerRow.querySelector<HTMLElement>('.crateHeaderCol');
   if (!col) {
     col = el('div', 'crateHeaderCol');
-    col.appendChild(buildHeaderText(headerRow, 'Diaton', 'crateheader'));
+    const trigger = el('button', 'crateHeaderCol__trigger');
+    trigger.type = 'button';
+    trigger.setAttribute('aria-haspopup', 'dialog');
+    trigger.setAttribute('aria-expanded', 'false');
+    trigger.setAttribute('aria-label', 'Diaton filter and set tools');
+    const chevron = el('span', 'crateHeaderCol__chevron');
+    chevron.setAttribute('aria-hidden', 'true');
+    chevron.innerHTML = HEADER_CHEVRON_SVG;
+    trigger.append(buildHeaderText(headerRow, 'Diaton', 'crateheader'), chevron);
+    col.appendChild(trigger);
   }
   attachResizeGrip(col);
   mountCellInRow(col, trailing, true);
@@ -388,7 +413,9 @@ export function renderCell(info, showBpm, { trackUri = '' }: any = {}) {
     stats.forEach((stat, index) => {
       meta.appendChild(el('span', 'crate-meta__item', stat));
       if (index < stats.length - 1) {
-        meta.appendChild(el('span', 'crate-meta__sep', '·'));
+        const sep = el('span', 'crate-meta__sep', '·');
+        sep.setAttribute('aria-hidden', 'true');
+        meta.appendChild(sep);
       }
     });
     container.appendChild(meta);
@@ -457,11 +484,24 @@ export function addInfoToTrack(
   const info = trackDb[id];
 
   if (!info) {
-    if (hasCell) track.querySelector?.('.crate-info')?.remove();
     if (hasActiveNegativeMiss(id)) {
-      track.dataset.crateVer = 'miss';
       delete track.dataset.crateQueued;
+      if (CONFIG.key || CONFIG.camelot) {
+        const missSig = `${buildRenderSig(id, null, { mixing })}|miss`;
+        if (!hasCell || track.dataset.crateVer !== missSig) {
+          track.dataset.crateVer = missSig;
+          if (cell) {
+            cell.textContent = '';
+            cell.appendChild(renderCell({ key: -1, mode: -1, tempo: null }, false, { trackUri }));
+          }
+        }
+        applyFilterToRow(track);
+      } else {
+        if (hasCell) track.querySelector?.('.crate-info')?.remove();
+        track.dataset.crateVer = 'miss';
+      }
     } else {
+      if (hasCell) track.querySelector?.('.crate-info')?.remove();
       track.dataset.crateQueued = id;
       enqueueTrackLookup?.(id, track);
     }
@@ -593,7 +633,12 @@ export function updateTracklist(tracklist: Element | null, rowObserver: Intersec
 
     if (!rendered && id) {
       if (row.dataset.crateQueued === id && !trackDb[id]) continue;
-      if (row.dataset.crateVer === 'miss' && hasActiveNegativeMiss(id)) continue;
+      if (
+        (row.dataset.crateVer === 'miss' || row.dataset.crateVer?.endsWith('|miss')) &&
+        hasActiveNegativeMiss(id)
+      ) {
+        continue;
+      }
     }
 
     const prevId = parseTrackId(row.dataset.crateUri);
@@ -661,7 +706,14 @@ export function updateRecommendations(section: Element | null, rowObserver: Inte
     }
 
     if (!rendered && id && row.dataset.crateQueued === id && !trackDb[id]) continue;
-    if (!rendered && id && row.dataset.crateVer === 'miss' && hasActiveNegativeMiss(id)) continue;
+    if (
+      !rendered &&
+      id &&
+      (row.dataset.crateVer === 'miss' || row.dataset.crateVer?.endsWith('|miss')) &&
+      hasActiveNegativeMiss(id)
+    ) {
+      continue;
+    }
 
     if (!row.classList.contains('crate-observed') || !rendered) {
       row.classList.add('crate-observed');

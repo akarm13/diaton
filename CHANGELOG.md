@@ -1,5 +1,18 @@
 # Changelog
 
+## v2.1.1
+
+### Overlay coordination, tracklist alignment & popovers
+
+- Added a shared capture-phase `Escape` and auto-dismiss stack across the header filter popover, scale popover, custom dropdowns, version picker modal, settings modal, and drawer so topmost overlays dismiss first without closing the drawer underneath or getting stuck open.
+- Aligned the `Diaton ⌄` column header flush-left above track badges, dynamically widened the column in Spotify Mix view (`96–140px`) so written + Camelot uncertain badges (`F♯m (11A) ?`) fit without clipping, kept Now Playing badges visible below `1620px`, and enabled manual overrides on `XX` miss chips.
+- Widened the 24-key header filter popover with `Minor` / `Major` row tags, a `145–160` BPM preset, active key and BPM details on `Match Now Playing`, readable dimmed non-neighbor keys, and a quiet `½× / 2×` toggle, plus dark-stroked piano dots, a 7-column scale note grid, an edit-mode hover lock, and a themed key dropdown in the scale popover.
+
+### Set Builder, Set Planner, Downloads & WCAG 2.2 AA polish
+
+- Expanded suggestion title space in Set Builder, preserved combined multi-crate pools across `Suggest from` switches (`+ Pool`), fixed `Undo` queue truncation on newly added tracks, kept `Hear mix` stop controls and filter pills pinned while scrolling, and added `Queue set` plus editable playlist names before saving in both Set Builder and Set Planner.
+- Fixed Tidal version-picker modal backdrop/`×` dismissal so the download queue never stalls, kept failed download progress pills visible until dismissed, replaced the native `<select>` in `Settings → Downloads` with a themed dark dropdown, and upgraded control borders, switch tracks, danger colors, keyboard resize grips, and SVG arc-graph nodes to WCAG 2.2 AA.
+
 ## v2.1.0
 
 ### Set Builder & Set Planner upgrades

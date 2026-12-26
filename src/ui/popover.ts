@@ -23,7 +23,9 @@ import { parseTrackId } from '../spotify/uri.ts';
 import { setFilter } from '../tracklist/filter.ts';
 import { el } from '../utils/dom.ts';
 import { compactKeyLabel, keyChip } from './chip.ts';
+import { closeActiveDropdown, createDropdown, isDropdownOpen } from './dropdown.ts';
 import { ICON_COPY, ICON_FILTER, ICON_INFO, ICON_SET } from './icons.ts';
+import { ESCAPE_PRIORITY, pushEscapeHandler, registerPopoverDismisser } from './overlays.ts';
 import { chipStyle } from './tokens.ts';
 
 /**
@@ -45,9 +47,16 @@ let popover = null;
 let activeChip = null;
 let closeTimer = null;
 let stopAutoUpdate: (() => void) | null = null;
+let removeEscape: (() => void) | null = null;
 let compareController = null;
 let listenerController = null;
 let restoringFocus = false;
+let isEditing = false;
+
+function setEditingMode(next: boolean) {
+  isEditing = next;
+  popover?.classList?.toggle?.('crate-popover--editing', next);
+}
 
 function focusablesInPopover() {
   if (!popover || popover.hidden) return [];
@@ -149,12 +158,16 @@ function keyboard(code) {
     'aria-label': `Scale on a keyboard: ${scaleNotes(code).join(', ')}`,
   });
   const marks = [];
-  const mark = (cx, cy, pc) => {
+  const mark = (cx, cy, pc, isBlack = false) => {
+    const isTonic = pc === tonic;
+    const dotClass = isTonic
+      ? `crate-popover__dot crate-popover__dot--tonic${isBlack ? ' crate-popover__dot--tonic-black' : ''}`
+      : 'crate-popover__dot';
     const dot = make('circle', {
       cx,
       cy,
-      r: pc === tonic ? 3.25 : 2.75,
-      class: pc === tonic ? 'crate-popover__dot crate-popover__dot--tonic' : 'crate-popover__dot',
+      r: isTonic ? 3.25 : 2.75,
+      class: dotClass,
     });
     if (hue) dot.setAttribute('style', `fill:${hue}`);
     marks.push(dot);
@@ -170,14 +183,14 @@ function keyboard(code) {
         class: lit.has(pc) ? 'crate-popover__key' : 'crate-popover__key crate-popover__key--off',
       }),
     );
-    if (lit.has(pc)) mark(i * W + W / 2, H - 7, pc);
+    if (lit.has(pc)) mark(i * W + W / 2, H - 7, pc, false);
   });
   for (const [pc, slot] of BLACK_KEYS) {
     const x = slot * W - 6.5;
     root.appendChild(
       make('rect', { x, y: 0.5, width: 13, height: BH, rx: 2, class: 'crate-popover__black' }),
     );
-    if (lit.has(pc)) mark(x + 6.5, BH - 6, pc);
+    if (lit.has(pc)) mark(x + 6.5, BH - 6, pc, true);
   }
   // Dots last, so a black key never covers a white key's mark.
   marks.forEach((dot) => root.appendChild(dot));
@@ -224,28 +237,32 @@ function moveButton(code, move, tempo) {
 function buildOverrideEditor(trackId, record, initialCamelot, initialTempo, onApplied) {
   const editor = el('div', 'crate-popover__editor');
   const tapSession = createTapTempo();
+  const errNode = el('div', 'crate-popover__editor-err');
+  errNode.hidden = true;
+  errNode.setAttribute('role', 'alert');
 
   const row = el('div', 'crate-popover__editor-row');
-  const keySelect = el(
-    'select',
-    'crate-field crate-select crate-popover__editor-key',
-  ) as HTMLSelectElement;
-  keySelect.setAttribute('aria-label', 'Override musical key');
-
-  const emptyOpt = el('option', '', 'Key —') as HTMLOptionElement;
-  emptyOpt.value = '';
-  keySelect.appendChild(emptyOpt);
-
-  for (const code of ALL_CAMELOT_CODES) {
-    const parsed = keyFromCamelot(code);
-    const label = parsed
-      ? formatKeyLabel(parsed.key, parsed.mode, { showKey: true, showCamelot: true })
-      : code;
-    const opt = el('option', '', label) as HTMLOptionElement;
-    opt.value = code;
-    if (code === initialCamelot) opt.selected = true;
-    keySelect.appendChild(opt);
-  }
+  const keyOptions = [
+    { value: '', label: 'Key —' },
+    ...ALL_CAMELOT_CODES.map((code) => {
+      const parsed = keyFromCamelot(code);
+      const label = parsed
+        ? formatKeyLabel(parsed.key, parsed.mode, { showKey: true, showCamelot: true })
+        : code;
+      return { value: code, label };
+    }),
+  ];
+  const keySelect = createDropdown({
+    ariaLabel: 'Override musical key',
+    className: 'crate-popover__editor-key',
+    options: keyOptions,
+    value: initialCamelot || '',
+    searchable: true,
+    searchPlaceholder: 'Search key…',
+    onChange: () => {
+      errNode.hidden = true;
+    },
+  });
 
   const bpmInput = el('input', 'crate-field crate-popover__editor-bpm') as HTMLInputElement;
   bpmInput.type = 'number';
@@ -255,6 +272,9 @@ function buildOverrideEditor(trackId, record, initialCamelot, initialTempo, onAp
   bpmInput.placeholder = 'BPM';
   bpmInput.value = formatTempoValue(initialTempo);
   bpmInput.setAttribute('aria-label', 'Override BPM');
+  bpmInput.addEventListener('input', () => {
+    errNode.hidden = true;
+  });
 
   const tapBtn = el(
     'button',
@@ -267,17 +287,21 @@ function buildOverrideEditor(trackId, record, initialCamelot, initialTempo, onAp
   tapBtn.addEventListener('click', (event) => {
     event.preventDefault();
     event.stopPropagation();
+    errNode.hidden = true;
     const { bpm, count } = tapSession.tap();
     if (bpm != null) {
       bpmInput.value = String(bpm);
-      tapBtn.textContent = `${Math.round(bpm)}`;
+      const rounded = Math.round(bpm);
+      tapBtn.textContent = `${rounded}`;
+      tapBtn.setAttribute('aria-label', `Tap tempo (${rounded} BPM)`);
     } else {
       tapBtn.textContent = count === 1 ? 'Tap…' : 'Tap';
+      tapBtn.setAttribute('aria-label', count === 1 ? 'Tap tempo (keep tapping)' : 'Tap tempo');
     }
   });
 
   row.append(keySelect, bpmInput, tapBtn);
-  editor.appendChild(row);
+  editor.append(row, errNode);
 
   const actions = el('div', 'crate-popover__editor-actions');
   const saveBtn = el('button', 'crate-btn crate-btn--primary crate-btn--small', 'Save');
@@ -285,18 +309,33 @@ function buildOverrideEditor(trackId, record, initialCamelot, initialTempo, onAp
   const applySave = async () => {
     const chosenCode = keySelect.value;
     const parsedKey = chosenCode ? keyFromCamelot(chosenCode) : null;
-    const rawBpm = Number(bpmInput.value);
-    const hasBpm =
-      bpmInput.value.trim() !== '' && Number.isFinite(rawBpm) && rawBpm >= 30 && rawBpm <= 300;
-    if (!parsedKey && !hasBpm) return;
+    const rawStr = bpmInput.value.trim();
+    const rawBpm = Number(rawStr);
+    if (rawStr !== '' && (!Number.isFinite(rawBpm) || rawBpm < 30 || rawBpm > 300)) {
+      errNode.textContent = 'Enter a BPM between 30 and 300.';
+      errNode.hidden = false;
+      bpmInput.focus?.();
+      return;
+    }
+    const hasBpm = rawStr !== '';
+    if (!parsedKey && !hasBpm) {
+      errNode.textContent = 'Choose a key or enter a BPM.';
+      errNode.hidden = false;
+      return;
+    }
+    errNode.hidden = true;
     saveBtn.disabled = true;
-    await setTrackManualOverride(trackId, {
-      key: parsedKey ? parsedKey.key : undefined,
-      mode: parsedKey ? parsedKey.mode : undefined,
-      tempo: hasBpm ? rawBpm : undefined,
-    });
-    document.dispatchEvent(new CustomEvent('crate-config-changed'));
-    onApplied();
+    try {
+      await setTrackManualOverride(trackId, {
+        key: parsedKey ? parsedKey.key : undefined,
+        mode: parsedKey ? parsedKey.mode : undefined,
+        tempo: hasBpm ? rawBpm : undefined,
+      });
+      document.dispatchEvent(new CustomEvent('crate-config-changed'));
+      onApplied();
+    } finally {
+      saveBtn.disabled = false;
+    }
   };
   saveBtn.addEventListener('click', (event) => {
     event.preventDefault();
@@ -322,9 +361,13 @@ function buildOverrideEditor(trackId, record, initialCamelot, initialTempo, onAp
       event.preventDefault();
       event.stopPropagation();
       resetBtn.disabled = true;
-      await clearTrackManualOverride(trackId);
-      document.dispatchEvent(new CustomEvent('crate-config-changed'));
-      onApplied();
+      try {
+        await clearTrackManualOverride(trackId);
+        document.dispatchEvent(new CustomEvent('crate-config-changed'));
+        onApplied();
+      } finally {
+        resetBtn.disabled = false;
+      }
     });
     actions.appendChild(resetBtn);
   }
@@ -335,6 +378,7 @@ function buildOverrideEditor(trackId, record, initialCamelot, initialTempo, onAp
 
 function renderKeylessEditor(meta) {
   popover.textContent = '';
+  setEditingMode(true);
   const trackId = parseTrackId(meta.uri);
   const record = recordFor(meta.uri);
   const storedTempo = record?.tempo ?? meta.tempo;
@@ -378,6 +422,7 @@ function renderKeylessEditor(meta) {
 
 function render(info, meta) {
   popover.textContent = '';
+  setEditingMode(false);
   const trackId = parseTrackId(meta.uri);
   const record = recordFor(meta.uri);
   const effectiveTempo = record?.tempo ?? meta.tempo;
@@ -418,8 +463,10 @@ function render(info, meta) {
       event.preventDefault();
       event.stopPropagation();
       if (!editorSlot) return;
-      const opening = editorSlot.hidden;
+      const opening = Boolean(editorSlot.hidden);
       editorSlot.hidden = !opening;
+      setEditingMode(opening);
+      if (!opening) closeActiveDropdown();
       editBtn.setAttribute('aria-expanded', String(opening));
       if (opening && editorSlot.childElementCount === 0) {
         editorSlot.appendChild(
@@ -447,18 +494,24 @@ function render(info, meta) {
   popover.appendChild(head);
   if (editorSlot) popover.appendChild(editorSlot);
 
-  // The scale: a keyboard, the spelled notes, and copy.
+  // The scale: a keyboard, the spelled notes aligned in 7 columns, and copy.
   const scale = el('div', 'crate-popover__scale');
   const notesLine = el('div', 'crate-popover__notes-line');
+  const notesGrid = el('span', 'crate-popover__notes crate-popover__notes--grid');
+  info.notes.forEach((noteName: string, idx: number) => {
+    notesGrid.appendChild(el('span', '', idx < info.notes.length - 1 ? `${noteName} ` : noteName));
+  });
   notesLine.append(
-    el('span', 'crate-popover__notes', info.notes.join('  ')),
+    notesGrid,
     iconButton(ICON_COPY, 'Copy notes', async (button) => {
       try {
         await navigator.clipboard.writeText(info.notes.join(' '));
         button.title = 'Copied';
+        button.setAttribute('aria-label', 'Copied');
         button.classList.add('crate-btn--done');
       } catch {
         button.title = 'Copy failed';
+        button.setAttribute('aria-label', 'Copy failed');
       }
     }),
   );
@@ -573,8 +626,11 @@ function position() {
         if (activeChip !== targetChip || !targetPopover || targetPopover.hidden) return;
         targetPopover.style.left = `${Math.round(x)}px`;
         targetPopover.style.top = `${Math.round(y)}px`;
+        targetPopover.style.visibility = '';
       })
-      .catch(() => {});
+      .catch(() => {
+        if (targetPopover?.style) targetPopover.style.visibility = '';
+      });
     return;
   }
 
@@ -627,7 +683,16 @@ function open(chip) {
   } else {
     renderKeylessEditor(meta);
   }
+  if (typeof getComputedStyle === 'function' && popover.style) {
+    popover.style.visibility = 'hidden';
+  }
   popover.hidden = false;
+  removeEscape?.();
+  removeEscape = pushEscapeHandler(ESCAPE_PRIORITY.POPOVER, () => {
+    if (!activeChip || !popover || popover.hidden) return false;
+    close({ restoreFocus: true });
+    return true;
+  });
   if (typeof getComputedStyle === 'function' && typeof ResizeObserver === 'function') {
     stopAutoUpdate = autoUpdate(chip, popover, () => position());
   } else {
@@ -639,6 +704,10 @@ function open(chip) {
 
 function close({ restoreFocus = false }: any = {}) {
   clearTimeout(closeTimer);
+  closeActiveDropdown();
+  removeEscape?.();
+  removeEscape = null;
+  setEditingMode(false);
   if (stopAutoUpdate) {
     stopAutoUpdate();
     stopAutoUpdate = null;
@@ -687,15 +756,36 @@ function chipFromEvent(event) {
   );
 }
 
+export function closeKeyPopover() {
+  close();
+}
+
+registerPopoverDismisser(() => close());
+
 export function initKeyPopover() {
   if (listenerController) return disposeKeyPopover;
   listenerController = new AbortController();
   const { signal } = listenerController;
 
+  const onOutsidePointerOrMenu = (event: any) => {
+    if (!activeChip || !popover || popover.hidden) return;
+    const target = event.target;
+    if (!(target instanceof Node)) return;
+    if (popover.contains(target)) return;
+    if (activeChip.contains?.(target) && event.type !== 'contextmenu') return;
+    const openMenu = document.querySelector?.('.crate-dropdown__menu');
+    if (openMenu?.contains?.(target)) return;
+    close();
+  };
+
+  document.addEventListener('pointerdown', onOutsidePointerOrMenu, { capture: true, signal });
+  document.addEventListener('contextmenu', onOutsidePointerOrMenu, { capture: true, signal });
+
   document.addEventListener(
     'mouseover',
     (event) => {
       if (!CONFIG.keyPopover) return;
+      if (isEditing) return;
       const chip = chipFromEvent(event);
       if (chip) {
         keepOpen();
@@ -714,7 +804,7 @@ export function initKeyPopover() {
   document.addEventListener(
     'mouseout',
     (event) => {
-      if (!activeChip) return;
+      if (!activeChip || isEditing) return;
       const next = event.relatedTarget;
       const leavingChip = chipFromEvent(event) === activeChip;
       const leavingPopover =
@@ -735,7 +825,7 @@ export function initKeyPopover() {
     'focusin',
     (event) => {
       if (!CONFIG.keyPopover) return;
-      if (restoringFocus) return;
+      if (restoringFocus || isEditing) return;
       if (popover && event.target instanceof Node && popover.contains(event.target)) {
         keepOpen();
         return;
@@ -749,7 +839,7 @@ export function initKeyPopover() {
   document.addEventListener(
     'focusout',
     (event) => {
-      if (!activeChip) return;
+      if (!activeChip || isEditing || isDropdownOpen()) return;
       const fromChip = event.target === activeChip;
       const fromPopover = popover && event.target instanceof Node && popover.contains(event.target);
       if (!fromChip && !fromPopover) return;
@@ -766,14 +856,18 @@ export function initKeyPopover() {
   document.addEventListener(
     'keydown',
     (event) => {
-      if (!activeChip || !popover || popover.hidden) return;
-
-      if (event.key === 'Escape') {
+      if (
+        (event.key === 'Enter' || event.key === ' ') &&
+        event.target instanceof Element &&
+        (event.target as HTMLElement).dataset?.crateEditable === 'true'
+      ) {
         event.preventDefault();
-        event.stopImmediatePropagation();
-        close({ restoreFocus: true });
+        event.stopPropagation();
+        open(event.target);
         return;
       }
+
+      if (!activeChip || !popover || popover.hidden) return;
 
       if (event.key === 'Tab') {
         const items = focusablesInPopover();
@@ -804,7 +898,13 @@ export function initKeyPopover() {
     { capture: true, signal },
   );
 
-  window.addEventListener('blur', () => close(), { signal });
+  window.addEventListener(
+    'blur',
+    () => {
+      if (!isEditing) close();
+    },
+    { signal },
+  );
 
   document.addEventListener(
     'click',

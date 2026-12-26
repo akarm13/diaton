@@ -35,16 +35,17 @@
   --crate-surface-card: rgba(var(--spice-rgb-text, 255, 255, 255), 0.055);
   --crate-surface-chip-muted: rgba(var(--spice-rgb-text, 255, 255, 255), 0.1);
   --crate-surface-segmented: rgba(var(--spice-rgb-text, 255, 255, 255), 0.07);
-  --crate-surface-switch: rgba(var(--spice-rgb-text, 255, 255, 255), 0.22);
+  --crate-surface-switch: rgba(var(--spice-rgb-text, 255, 255, 255), 0.42);
   --crate-border: rgba(var(--spice-rgb-text, 255, 255, 255), 0.1);
   --crate-border-strong: rgba(var(--spice-rgb-text, 255, 255, 255), 0.22);
+  --crate-border-control: rgba(var(--spice-rgb-text, 255, 255, 255), 0.42);
   --crate-hover: rgba(var(--spice-rgb-text, 255, 255, 255), 0.08);
   --crate-hover-strong: rgba(var(--spice-rgb-text, 255, 255, 255), 0.12);
   --crate-press: rgba(var(--spice-rgb-text, 255, 255, 255), 0.16);
   --crate-accent: var(--essential-bright-accent, var(--spice-button, #1ed760));
   --crate-status-ok: var(--essential-bright-accent, var(--spice-button, #1ed760));
   --crate-status-warn: var(--essential-warning, var(--spice-notification, #f59b23));
-  --crate-status-err: var(--essential-negative, var(--spice-notification-error, #e91429));
+  --crate-status-err: var(--text-negative, #f3727f);
 
   /* Space: 4 px grid */
   --crate-s1: 4px;

@@ -29,21 +29,22 @@ down here.
 
 ## Tokens
 
-| Group     | Token                                       | Value                                                                               | Notes                                                  |
-| --------- | ------------------------------------------- | ----------------------------------------------------------------------------------- | ------------------------------------------------------ |
-| Type      | `--crate-font`, `--crate-font-title`        | Encore stack → `--font-family` → system stack                                       | Inherit the client, never ship a font                  |
-|           | `--crate-fs-micro/small/body/label/title`   | 11 / 12 / 13 / 14 / 18 px                                                           | Matches Encore body and title steps                    |
-|           | `--crate-fw-regular/medium/bold`            | 400 / 500 / 700                                                                     | Spotify ships exactly these three weights              |
-| Colour    | `--crate-text`, `--crate-muted`             | `--text-base` / `--spice-text`, `--text-subdued` / `--spice-subtext`                | Theme tokens first, fallback second                    |
-|           | `--crate-surface`, `--crate-surface-sunken` | `--background-elevated-base` / `--spice-card`, `--background-base` / `--spice-main` | Popover and sunken backgrounds                         |
-|           | `--crate-border`, `--crate-border-strong`   | text @ 10% / 22%                                                                    | Hairlines are alpha on text, so they work on any theme |
-|           | `--crate-hover`, `--crate-press`            | text @ 8% / 16%                                                                     | State layers, not new colours                          |
-|           | `--crate-accent`                            | `--essential-bright-accent` / `--spice-button`                                      | Only for "on" states and primary actions               |
-| Space     | `--crate-s1/s2/s3/s4/s5/s6`                 | 4 / 8 / 12 / 16 / 20 / 24 px                                                        | 4 px grid, no 5 px or 10 px values anywhere            |
-| Radius    | `--crate-r-sm/md/lg/pill`                   | 4 / 8 / 12 / 999 px                                                                 | Badge / popover / dialog / button                      |
-| Elevation | `--crate-shadow-1/2`                        | `0 2px 8px` / `0 8px 24px`, 35–50% black                                            | Popovers get the 8 px one, matching the client         |
-| Motion    | `--crate-dur`, `--crate-ease`               | 160 ms, `cubic-bezier(.3,0,0,1)`                                                    | Fast enough to feel native                             |
-| Layering  | `--crate-z-pill/drawer/popover`             | `2147482850` / `2147482900` / `2147483000`                                          | Above Spotify's own menus                              |
+| Group     | Token                                                               | Value                                                                               | Notes                                                                    |
+| --------- | ------------------------------------------------------------------- | ----------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| Type      | `--crate-font`, `--crate-font-title`                                | Encore stack → `--font-family` → system stack                                       | Inherit the client, never ship a font                                    |
+|           | `--crate-fs-micro/small/body/label/title`                           | 11 / 12 / 13 / 14 / 18 px                                                           | Matches Encore body and title steps                                      |
+|           | `--crate-fw-regular/medium/bold`                                    | 400 / 500 / 700                                                                     | Spotify ships exactly these three weights                                |
+| Colour    | `--crate-text`, `--crate-muted`                                     | `--text-base` / `--spice-text`, `--text-subdued` / `--spice-subtext`                | Theme tokens first, fallback second                                      |
+|           | `--crate-surface`, `--crate-surface-sunken`                         | `--background-elevated-base` / `--spice-card`, `--background-base` / `--spice-main` | Popover and sunken backgrounds                                           |
+|           | `--crate-border`, `--crate-border-strong`, `--crate-border-control` | text @ 10% / 22% / 42%                                                              | Hairlines at 10–22%; interactive input and switch borders at 42% (≥ 3:1) |
+|           | `--crate-hover`, `--crate-press`                                    | text @ 8% / 16%                                                                     | State layers, not new colours                                            |
+|           | `--crate-accent`                                                    | `--essential-bright-accent` / `--spice-button`                                      | Only for "on" states and primary actions                                 |
+|           | `--crate-status-warn`, `--crate-status-err`                         | `--essential-warning` (`#f59b23`), `--text-negative` (`#f3727f`)                    | Amber for transition clashes; coral ≥ 5.28:1 for errors                  |
+| Space     | `--crate-s1/s2/s3/s4/s5/s6`                                         | 4 / 8 / 12 / 16 / 20 / 24 px                                                        | 4 px grid, no 5 px or 10 px values anywhere                              |
+| Radius    | `--crate-r-sm/md/lg/pill`                                           | 4 / 8 / 12 / 999 px                                                                 | Badge / popover / dialog / button                                        |
+| Elevation | `--crate-shadow-1/2`                                                | `0 2px 8px` / `0 8px 24px`, 35–50% black                                            | Popovers get the 8 px one, matching the client                           |
+| Motion    | `--crate-dur`, `--crate-ease`                                       | 160 ms, `cubic-bezier(.3,0,0,1)`                                                    | Fast enough to feel native                                               |
+| Layering  | `--crate-z-pill/drawer/popover`                                     | `2147482850` / `2147482900` / `2147483000`                                          | Above Spotify's own menus                                                |
 
 ---
 
@@ -61,7 +62,7 @@ systems agree, so a row no longer shows two different colours for the same key.
 The fork's old palette was the same wheel _rotated_: it put `10A` at red where the convention puts
 it at periwinkle. That is why the column looked wrong next to anything else displaying keys.
 
-**Shape.** A solid block 18 px tall, 4 px radius, 6 px padding, 11 px bold code, no border, no dot.
+A solid block 20 px tall (`18 px` for `--sm`), 4 px radius, 6 px padding, 13 px bold code, no border, no dot.
 Solid because this is the thing people scan a column for, and a 16% tint reads as disabled next to
 Spotify's own badges.
 
@@ -233,9 +234,7 @@ Spotify's mixing view adds its own BPM and Key columns, and those cannot be remo
 duplicate worth dropping: Diaton shows the same tempo in the same place. The key is not a duplicate -
 Spotify shows `2B`, Diaton shows `D♭ (3B)`, and the chip is the only way into the scale popover.
 
-So `hideWithMixing` (on by default) detects the native columns in the header and drops **the BPM
-only**. The chip stays, the column narrows to 96 px, and the popover keeps working. If the key
-fields are off as well there is nothing left to say, and the whole column is removed instead.
+So `hideWithMixing` (on by default) detects the native columns in the header and drops BPM only. The chip stays, the column narrows (`96 px` for Camelot only, `112 px` when written key and Camelot are both shown, `140 px` when extra row metadata is active), and the scale popover keeps working. If the key fields are off as well, the whole column is removed instead.
 
 It is a detection, not a mode: the columns are re-checked on every render, so turning mixing on or
 off takes effect on the next mutation without a reload.
@@ -250,20 +249,18 @@ Changes apply live — the dialog dispatches `crate-config-changed` and the rend
 asking someone to reload the window to see whether they like a setting is a design failure, not a
 limitation.
 
-The switch is a real `role="switch"` with `aria-checked`, 32×18 px, and moves its knob with the same
-160 ms curve as everything else.
+The switch uses `role="switch"` with `aria-checked`, measures 36×20 px (with a 16 px circular thumb), and animates on the shared 160 ms curve.
 
 ---
 
 ## Accessibility
 
 - Every interactive surface has a `:focus-visible` ring: 2 px `--crate-text`, 2 px offset.
-- The key chip is `tabindex="0"` with an `aria-label` of `F♯m (11A)`, and the popover is linked via
-  `aria-describedby` while open.
-- Switches expose state through ARIA, not just colour.
-- `prefers-reduced-motion` removes the entrance animation, the popover transition and the switch
-  knob movement.
-- Information is never colour-only: the Camelot code is always written out.
+- The key chip is `tabindex="0"` with `role="button"` and an `aria-label` of `F♯m (11A)`, linked to `#crate-popover` via `aria-controls` and `aria-expanded` while open.
+- Overlay `Escape` handling routes through one topmost-first priority stack (custom dropdown → modal → popover → drawer transient state → drawer → tracklist filter).
+- Switches expose state through ARIA and carry native `disabled` attributes when dependent rows are inactive.
+- `prefers-reduced-motion` disables transitions and entrance animations across buttons, chips, drawers, popovers, dropdowns, and switches.
+- Information never relies on colour alone: Camelot codes are written out and rough transition seams include a clash icon alongside amber text.
 
 ---
 

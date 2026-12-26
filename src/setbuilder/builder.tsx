@@ -33,6 +33,7 @@ import {
   ICON_PLAY,
   ICON_SWAP,
 } from '../ui/icons.ts';
+import { ESCAPE_PRIORITY, pushEscapeHandler } from '../ui/overlays.ts';
 import { getReact } from '../ui/settings/controls.tsx';
 import { chipStyle } from '../ui/tokens.ts';
 import { createArcGraph } from './arcGraph.ts';
@@ -276,23 +277,27 @@ function SourceDropdownHost({
     return () => {
       triggerRef.current = null;
     };
-  }, [optionsSig, signal]);
+  }, [signal]);
 
   useEffect(() => {
-    if (triggerRef.current && triggerRef.current.value !== value) {
+    if (triggerRef.current?.updateOptions) {
+      triggerRef.current.updateOptions(options, value);
+    } else if (triggerRef.current && triggerRef.current.value !== value) {
       triggerRef.current.value = value;
     }
-  }, [value]);
+  }, [optionsSig, value]);
 
   return <div ref={hostRef} className="crate-builder__source" />;
 }
 
 function PreviewIconButton({
   uri,
+  trackTitle,
   durationMs,
   previewAtDrop,
 }: {
   uri: string;
+  trackTitle?: string;
   durationMs?: number | null;
   previewAtDrop: boolean;
 }) {
@@ -306,7 +311,7 @@ function PreviewIconButton({
           ? 'Preview from drop (Shift+click for 0:00)'
           : 'Preview (Shift+click for drop)'
       }
-      aria-label="Preview"
+      aria-label={trackTitle ? `Preview ${trackTitle}` : 'Preview'}
       onClick={(event) => {
         event.stopPropagation();
         const useDrop = event.shiftKey ? !CONFIG.previewAtDrop : Boolean(CONFIG.previewAtDrop);
@@ -334,22 +339,26 @@ function SuggestionRow({
 }) {
   const pitch = String(candidate.pitch || '');
   const factor = /\((half|double)-time\)$/.exec(pitch);
-  const moveLabel = factor ? `${candidate.move} · ${factor[1]}-time` : candidate.move;
+  const rawMove = String(candidate.move || '');
+  const shortMove = rawMove.replace(/^semitone boost \(\+7\)$/i, '+7 boost');
+  const moveLabel = factor ? `${shortMove} · ${factor[1]}-time` : shortMove;
+  const fullMoveLabel = factor ? `${rawMove} · ${factor[1]}-time` : rawMove;
   const cleanPitch = factor ? pitch.slice(0, factor.index).trim() : pitch;
 
   const hasEnergy = typeof candidate.energy === 'number' && Number.isFinite(candidate.energy);
   const durationLabel = formatDurationShort(candidate.duration_ms);
   const isMixActive = Boolean(transitionState.active && transitionState.toUri === candidate.uri);
-  const mixPhaseText = isMixActive ? (transitionState.phase === 'outro' ? 'Outro' : 'Drop') : '';
 
   return (
     <div className="crate-drawer__row crate-suggest">
       <div className="crate-picker__title">
         <ReactKeyChip camelot={candidate.camelot} />
         <span className="crate-track">
-          <span className="crate-track__title">{candidate.title}</span>
+          <span className="crate-track__title" title={candidate.title}>
+            {candidate.title}
+          </span>
           <span className="crate-track__sub">
-            <span className="crate-suggest__move">
+            <span className="crate-suggest__move" title={fullMoveLabel}>
               <span
                 className={`crate-suggest__fit crate-suggest__fit--${candidate.level}`}
                 dangerouslySetInnerHTML={{ __html: FIT_ICON[candidate.level] || ICON_FIT_OK }}
@@ -365,7 +374,9 @@ function SuggestionRow({
               </span>
             ) : null}
             {candidate.artist ? (
-              <span className="crate-track__artist">{candidate.artist}</span>
+              <span className="crate-track__artist" title={candidate.artist}>
+                {candidate.artist}
+              </span>
             ) : null}
           </span>
         </span>
@@ -382,9 +393,18 @@ function SuggestionRow({
         </span>
         <span className="crate-suggest__substats">
           {hasEnergy ? (
-            <span className="crate-suggest__energy">{`E ${Math.round(candidate.energy)}`}</span>
+            <span
+              className="crate-suggest__energy"
+              title={`Energy ${Math.round(candidate.energy)} of 100`}
+            >
+              {`E ${Math.round(candidate.energy)}`}
+            </span>
           ) : null}
-          {durationLabel ? <span className="crate-suggest__dur">{durationLabel}</span> : null}
+          {durationLabel ? (
+            <span className="crate-suggest__dur" title={`Duration ${durationLabel}`}>
+              {durationLabel}
+            </span>
+          ) : null}
           {typeof candidate.onwardCount === 'number' ? (
             <span
               className={`crate-suggest__next${candidate.isDeadEnd ? ' crate-suggest__next--dead' : ''}`}
@@ -403,7 +423,7 @@ function SuggestionRow({
       <div className="crate-drawer__actions">
         <button
           type="button"
-          className={`crate-btn crate-btn--ghost crate-btn--small crate-suggest__mix${isMixActive ? ' crate-suggest__mix--active' : ''}`}
+          className={`crate-btn crate-btn--ghost crate-btn--icon crate-suggest__mix${isMixActive ? ' crate-suggest__mix--active' : ''}`}
           data-crate-focus={`mix:${candidate.uri}`}
           aria-pressed={isMixActive}
           title={
@@ -411,7 +431,11 @@ function SuggestionRow({
               ? 'Stop transition preview'
               : 'Hear mix: play anchor outro (~8s) into this track’s drop'
           }
-          aria-label={`Hear mix into ${candidate.title}`}
+          aria-label={
+            isMixActive
+              ? `Stop mix preview into ${candidate.title}`
+              : `Hear mix into ${candidate.title}`
+          }
           onClick={(event) => {
             event.stopPropagation();
             onHearMix(candidate);
@@ -421,11 +445,11 @@ function SuggestionRow({
             className="crate-suggest__mix-icon"
             dangerouslySetInnerHTML={{ __html: ICON_MIX }}
           />
-          {mixPhaseText ? <span className="crate-suggest__mix-phase">{mixPhaseText}</span> : null}
         </button>
 
         <PreviewIconButton
           uri={candidate.uri}
+          trackTitle={candidate.title}
           durationMs={candidate.duration_ms}
           previewAtDrop={previewAtDrop}
         />
@@ -464,10 +488,13 @@ function BuilderFooter({
 }) {
   const { useState } = getReact();
   const [saving, setSaving] = useState(false);
+  const [queuing, setQueuing] = useState(false);
+  const [customName, setCustomName] = useState<string | null>(null);
   const [exportBusy, setExportBusy] = useState<string | null>(null);
   const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'failed'>('idle');
 
-  const setName = `Diaton Set (${trail[0]?.title || 'Mix'})`;
+  const defaultName = `Diaton Set (${trail[0]?.title || 'Mix'})`;
+  const setName = (customName !== null ? customName.trim() : '') || defaultName;
   const bridgeReady = isBridgeConfigured();
   const dlActive = Boolean(dlProgress?.active || downloading);
   const fmtShort = DOWNLOAD_FORMAT_BY_ID[CONFIG.downloadFormat]?.shortLabel || 'FLAC';
@@ -514,6 +541,18 @@ function BuilderFooter({
         </div>
       ) : null}
 
+      <div className="crate-builder__foot-name">
+        <input
+          type="text"
+          className="crate-field crate-builder__name-input"
+          aria-label="Playlist name"
+          data-crate-focus="playlist-name"
+          placeholder={defaultName}
+          value={customName ?? defaultName}
+          onChange={(event: any) => setCustomName(event.target.value)}
+        />
+      </div>
+
       <div className="crate-drawer__actions">
         <button
           type="button"
@@ -533,6 +572,26 @@ function BuilderFooter({
           }}
         >
           Save as new playlist
+        </button>
+
+        <button
+          type="button"
+          className="crate-btn"
+          data-crate-focus="queue-set"
+          disabled={queuing || trail.length === 0}
+          onClick={async () => {
+            setQueuing(true);
+            try {
+              const ok = await queueTracks(trail.map((t) => t.uri));
+              if (ok) {
+                notify(`Queued ${trail.length} track${trail.length === 1 ? '' : 's'} in Spotify`);
+              }
+            } finally {
+              setQueuing(false);
+            }
+          }}
+        >
+          Queue set
         </button>
 
         {trail.length >= 2 ? (
@@ -617,9 +676,12 @@ function BuilderFooter({
             try {
               await navigator.clipboard.writeText(setlistText(trail));
               setCopyStatus('copied');
-              setTimeout(() => setCopyStatus('idle'), 1500);
+              const timer = setTimeout(() => setCopyStatus('idle'), 1500);
+              (timer as any)?.unref?.();
             } catch {
               setCopyStatus('failed');
+              const timer = setTimeout(() => setCopyStatus('idle'), 2000);
+              (timer as any)?.unref?.();
             }
           }}
         >
@@ -978,7 +1040,9 @@ function SetBuilderApp({
     cancelLoad();
     setChosenSource(uri);
     if (loadedRef.current.has(uri)) {
-      applyPool([uri], uri);
+      if (poolUris.length <= 1) {
+        applyPool([uri], uri);
+      }
     } else {
       setSourceNote('');
     }
@@ -1030,7 +1094,7 @@ function SetBuilderApp({
     setSwapIndex(null);
     persistCurrentDraft();
     bump();
-    const uriToUnqueue = undone._unqueuedUri || undone.uri;
+    const uriToUnqueue = undone._unqueuedUri || null;
     const queued = uriToUnqueue ? queuedByAddRef.current.get(uriToUnqueue) : null;
     if (uriToUnqueue) queuedByAddRef.current.delete(uriToUnqueue);
     if (queued && (await queued)) {
@@ -1097,14 +1161,37 @@ function SetBuilderApp({
     drawer.setSubtitle(subtitleText);
   }, [subtitleText]);
 
-  // Attach pointer drag-and-drop across rendered trail rows.
+  // Inner Escape layer: cancel armed swap or clear focused suggestion search before closing drawer.
+  const swapIndexRef = useRef(swapIndex);
+  swapIndexRef.current = swapIndex;
+  const filterQueryRef = useRef(filterQuery);
+  filterQueryRef.current = filterQuery;
+  useEffect(() => {
+    return pushEscapeHandler(ESCAPE_PRIORITY.DRAWER_INNER, () => {
+      if (swapIndexRef.current !== null) {
+        setSwapIndex(null);
+        return true;
+      }
+      if (
+        typeof document !== 'undefined' &&
+        filterInputRef.current &&
+        document.activeElement === filterInputRef.current &&
+        filterQueryRef.current.trim().length > 0
+      ) {
+        setFilterQuery('');
+        filterInputRef.current.value = '';
+        return true;
+      }
+      return false;
+    });
+  }, []);
+
+  // Attach pointer drag-and-drop across rendered trail rows and dispose listeners on update.
   const trailUrisSig = trail.map((t) => t.uri).join('|');
   useEffect(() => {
     const nodes = trailRowRefs.current.slice(0, trail.length).filter(Boolean) as HTMLDivElement[];
     if (nodes.length < 2) return;
-    nodes.forEach((rowNode, idx) => {
-      if ((rowNode as any).__crateDragBoundSig === trailUrisSig) return;
-      (rowNode as any).__crateDragBoundSig = trailUrisSig;
+    const cleanups = nodes.map((rowNode, idx) =>
       attachRowDrag(rowNode, idx, nodes, {
         scrollHost: drawer.bodyEl,
         onDrop: (targetIdx: number) => {
@@ -1116,8 +1203,11 @@ function SetBuilderApp({
             handleMoveTrail(idx, targetIdx, trail[idx]?.uri);
           }
         },
-      });
-    });
+      }),
+    );
+    return () => {
+      for (const detach of cleanups) detach?.();
+    };
   }, [trailUrisSig]);
 
   // Seamless scroll-to-load on `.crate-builder__sentinel`.
@@ -1131,15 +1221,17 @@ function SetBuilderApp({
       bump();
     };
 
-    let obs: IntersectionObserver | null = null;
     if (typeof IntersectionObserver === 'function') {
-      obs = new IntersectionObserver(
+      const obs = new IntersectionObserver(
         (entries) => {
           if (entries.some((e) => e.isIntersecting)) loadNext();
         },
         { root: drawer.bodyEl, rootMargin: '160px' },
       );
       obs.observe(sentinel);
+      return () => {
+        obs.disconnect();
+      };
     }
 
     const onScroll = () => {
@@ -1149,9 +1241,7 @@ function SetBuilderApp({
       if (remainingPx < 160) loadNext();
     };
     drawer.bodyEl?.addEventListener?.('scroll', onScroll, { passive: true });
-
     return () => {
-      obs?.disconnect?.();
       drawer.bodyEl?.removeEventListener?.('scroll', onScroll);
     };
   }, [remainingMore, filterQuery, suggestions.length, drawer.bodyEl, drawer.signal]);
@@ -1203,9 +1293,6 @@ function SetBuilderApp({
   useEffect(() => {
     const input = filterInputRef.current;
     if (!input) return;
-    if (input.value !== filterQuery) {
-      input.value = filterQuery;
-    }
     const onNativeInput = () => {
       setFilterQuery(input.value);
     };
@@ -1213,7 +1300,14 @@ function SetBuilderApp({
     return () => {
       input.removeEventListener('input', onNativeInput);
     };
-  }, [showFilterInput, filterQuery]);
+  }, [showFilterInput]);
+
+  useEffect(() => {
+    const input = filterInputRef.current;
+    if (input && input.value !== filterQuery) {
+      input.value = filterQuery;
+    }
+  }, [filterQuery]);
 
   const missingSources = [
     listed.liked ? '' : 'Liked Songs',
@@ -1306,13 +1400,16 @@ function SetBuilderApp({
         <div className="crate-drawer__section crate-builder__trail-section">
           <div className="crate-drawer__bar">
             <span className="crate-drawer__label">
-              {`Your set · ${trail.length} track${trail.length === 1 ? '' : 's'} · ~${approxMin}m${
-                swapIndex !== null
-                  ? ` · swapping #${swapIndex + 1}`
-                  : isBranching
-                    ? ` · after #${anchorIdx + 1}`
-                    : ''
-              }`}
+              {'Your set '}
+              <span className="crate-drawer__label-meta">
+                {`· ${trail.length} track${trail.length === 1 ? '' : 's'} · ~${approxMin} min${
+                  swapIndex !== null
+                    ? ` · swapping #${swapIndex + 1}`
+                    : isBranching
+                      ? ` · after #${anchorIdx + 1}`
+                      : ''
+                }`}
+              </span>
             </span>
             <div className="crate-drawer__actions">
               {swapIndex !== null ? (
@@ -1371,7 +1468,16 @@ function SetBuilderApp({
                     <div
                       className={`crate-drawer__seam${seam.level === 'clash' ? ' crate-drawer__seam--rough' : ''}`}
                     >
-                      {seam.summary}
+                      <span className="crate-drawer__seam-text">
+                        {seam.level === 'clash' ? (
+                          <span
+                            className="crate-drawer__seam-icon"
+                            aria-hidden="true"
+                            dangerouslySetInnerHTML={{ __html: ICON_FIT_CLASH }}
+                          />
+                        ) : null}
+                        <span>{seam.summary}</span>
+                      </span>
                     </div>
                   ) : null}
 
@@ -1380,6 +1486,7 @@ function SetBuilderApp({
                       trailRowRefs.current[idx] = node;
                     }}
                     className={rowClasses}
+                    role="group"
                     tabIndex={0}
                     data-crate-focus={`row:${track.uri}`}
                     aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
@@ -1434,7 +1541,9 @@ function SetBuilderApp({
                       <span className="crate-picker__index">{String(idx + 1)}</span>
                       <ReactKeyChip camelot={track.camelot} />
                       <span className="crate-track">
-                        <span className="crate-track__title">{track.title}</span>
+                        <span className="crate-track__title" title={track.title}>
+                          {track.title}
+                        </span>
                         <span className="crate-track__sub">
                           {isCurrent && isBranching ? (
                             <span className="crate-builder__branch-badge">Insert after</span>
@@ -1442,16 +1551,53 @@ function SetBuilderApp({
                           {isSwapping ? (
                             <span className="crate-builder__branch-badge">Pick replacement</span>
                           ) : null}
+                          {track.tempo ? <span>{formatBpm(track.tempo)}</span> : null}
                           {track.artist ? (
-                            <span className="crate-track__artist">{track.artist}</span>
+                            <span className="crate-track__artist" title={track.artist}>
+                              {track.tempo ? `· ${track.artist}` : track.artist}
+                            </span>
                           ) : null}
                         </span>
                       </span>
                     </span>
 
                     <div className="crate-drawer__actions">
+                      {trail.length > 1 ? (
+                        <>
+                          <button
+                            type="button"
+                            className="crate-btn crate-btn--ghost crate-btn--icon"
+                            data-crate-focus={`up:${track.uri}`}
+                            disabled={idx === 0}
+                            title="Move up"
+                            aria-label={`Move ${track.title} up`}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              handleMoveTrailBy(track.uri, -1);
+                            }}
+                          >
+                            ↑
+                          </button>
+                          <button
+                            type="button"
+                            className="crate-btn crate-btn--ghost crate-btn--icon"
+                            data-crate-focus={`down:${track.uri}`}
+                            disabled={idx === trail.length - 1}
+                            title="Move down"
+                            aria-label={`Move ${track.title} down`}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              handleMoveTrailBy(track.uri, 1);
+                            }}
+                          >
+                            ↓
+                          </button>
+                        </>
+                      ) : null}
+
                       <PreviewIconButton
                         uri={track.uri}
+                        trackTitle={track.title}
                         durationMs={track.duration_ms}
                         previewAtDrop={previewAtDrop}
                       />
@@ -1509,7 +1655,7 @@ function SetBuilderApp({
           <div className="crate-audition">
             <button
               type="button"
-              className={`crate-drawer__pill${previewAtDrop ? ' crate-drawer__pill--active' : ''}`}
+              className="crate-btn crate-btn--small crate-btn--toggle"
               data-crate-focus="audition:drop"
               aria-pressed={previewAtDrop}
               title="Skip ~35% into tracks when previewing to hear harmonic content right away"
@@ -1547,7 +1693,7 @@ function SetBuilderApp({
 
             <button
               type="button"
-              className={`crate-drawer__pill${followNowPlaying ? ' crate-drawer__pill--active' : ''}`}
+              className="crate-btn crate-btn--small crate-btn--toggle"
               data-crate-focus="follow-now-playing"
               aria-pressed={followNowPlaying}
               title="Live DJ co-pilot: update active anchor automatically whenever Spotify changes tracks"
@@ -1624,7 +1770,7 @@ function SetBuilderApp({
                   data-crate-focus="source-load"
                   onClick={() => void loadSource(chosenSource, { combine: false })}
                 >
-                  Load
+                  {poolUris.length > 1 ? 'Switch & load' : 'Load'}
                 </button>
                 <button
                   type="button"
@@ -1634,6 +1780,37 @@ function SetBuilderApp({
                   onClick={() => void loadSource(chosenSource, { combine: true })}
                 >
                   + Pool
+                </button>
+              </div>
+            </div>
+          ) : poolUris.length > 1 && chosenSource !== activeSource ? (
+            <div className="crate-source__line">
+              <span className="crate-picker__meta">
+                {poolUris.includes(chosenSource)
+                  ? `${sourceName(chosenSource)} is already in your ${poolUris.length}-crate pool.`
+                  : `Keep your ${poolUris.length}-crate pool or switch solely to ${sourceName(chosenSource)}?`}
+              </span>
+              <div className="crate-drawer__actions">
+                {!poolUris.includes(chosenSource) ? (
+                  <button
+                    type="button"
+                    className="crate-btn crate-btn--small"
+                    data-crate-focus="source-add-warm"
+                    onClick={() => togglePoolSource(chosenSource)}
+                  >
+                    + Pool
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  className="crate-btn crate-btn--ghost crate-btn--small"
+                  data-crate-focus="source-switch-only"
+                  onClick={() => {
+                    applyPool([chosenSource], chosenSource);
+                    persistCurrentDraft([chosenSource]);
+                  }}
+                >
+                  Switch only
                 </button>
               </div>
             </div>
@@ -1689,64 +1866,93 @@ function SetBuilderApp({
           ) : null}
         </div>
 
-        {/* 3. Ranked next-track suggestions with quick fit pills, 2-hop lookahead, & Hear mix */}
+        {/* 3. Ranked next-track suggestions with sticky filter bar, 2-hop lookahead, & Hear mix */}
         <div className="crate-drawer__section crate-builder__suggest-section">
-          <div className="crate-drawer__bar">
-            <span className="crate-drawer__label">{headingText}</span>
-            {showFilterInput ? (
-              <input
-                ref={filterInputRef}
-                type="search"
-                className="crate-builder__filter"
-                placeholder="Filter title, artist, key…"
-                aria-label="Filter suggestions"
-                data-crate-focus="suggest-filter"
-                defaultValue={filterQuery}
-              />
-            ) : null}
-          </div>
+          <div className="crate-builder__sticky-controls">
+            <div className="crate-drawer__bar">
+              <span className="crate-drawer__label">{headingText}</span>
+              {poolUris.length > 1 || activeSource !== THIS_LIST ? (
+                <span className="crate-builder__source-tag">
+                  {poolUris.length > 1
+                    ? poolUris
+                        .map((u) => (u === THIS_LIST ? 'This list' : sourceName(u)))
+                        .join(' + ')
+                    : sourceName(activeSource)}
+                </span>
+              ) : null}
+              {showFilterInput ? (
+                <input
+                  ref={filterInputRef}
+                  type="search"
+                  className="crate-builder__filter"
+                  placeholder="Filter title, artist, key…"
+                  aria-label="Filter suggestions"
+                  data-crate-focus="suggest-filter"
+                  defaultValue={filterQuery}
+                />
+              ) : null}
+            </div>
 
-          {totalUnpicked > 0 ? (
-            <div
-              className="crate-builder__quick-filters"
-              role="group"
-              aria-label="Quick mix filters"
-            >
-              {SUGGEST_FILTER_OPTIONS.map((opt) => {
-                const pressed = activeFilters.includes(opt.id);
-                return (
+            {totalUnpicked > 0 ? (
+              <div
+                className="crate-builder__quick-filters"
+                role="group"
+                aria-label="Quick mix filters"
+              >
+                {SUGGEST_FILTER_OPTIONS.map((opt) => {
+                  const pressed = activeFilters.includes(opt.id);
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      className={`crate-drawer__pill crate-builder__qpill${pressed ? ' crate-drawer__pill--active' : ''}`}
+                      data-crate-focus={`filter:${opt.id}`}
+                      aria-pressed={pressed}
+                      title={opt.title}
+                      onClick={() => {
+                        session.toggleFilter(opt.id);
+                        bump();
+                      }}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+                {hasFilterOrPills ? (
                   <button
-                    key={opt.id}
                     type="button"
-                    className={`crate-drawer__pill crate-builder__qpill${pressed ? ' crate-drawer__pill--active' : ''}`}
-                    data-crate-focus={`filter:${opt.id}`}
-                    aria-pressed={pressed}
-                    title={opt.title}
+                    className="crate-btn crate-btn--ghost crate-btn--small"
+                    data-crate-focus="filter:reset"
                     onClick={() => {
-                      session.toggleFilter(opt.id);
+                      session.clearFilters();
+                      setFilterQuery('');
                       bump();
                     }}
                   >
-                    {opt.label}
+                    Clear filters
                   </button>
-                );
-              })}
-              {hasFilterOrPills ? (
+                ) : null}
+              </div>
+            ) : null}
+
+            {transitionState.active ? (
+              <div className="crate-audition__mix-status" role="status" aria-live="polite">
+                <span>
+                  {transitionState.phase === 'outro'
+                    ? 'Auditioning transition: outgoing outro → incoming drop…'
+                    : 'Auditioning transition: dropped into incoming track'}
+                </span>
                 <button
                   type="button"
                   className="crate-btn crate-btn--ghost crate-btn--small"
-                  data-crate-focus="filter:reset"
-                  onClick={() => {
-                    session.clearFilters();
-                    setFilterQuery('');
-                    bump();
-                  }}
+                  data-crate-focus="mix:stop"
+                  onClick={() => cancelTransitionPreview()}
                 >
-                  Clear
+                  Stop
                 </button>
-              ) : null}
-            </div>
-          ) : null}
+              </div>
+            ) : null}
+          </div>
 
           <div className="crate-builder__list-host">
             {suggestions.length === 0 ? (
@@ -1773,7 +1979,7 @@ function SetBuilderApp({
                       bump();
                     }}
                   >
-                    Reset filters
+                    Clear filters
                   </button>
                 ) : null}
               </div>

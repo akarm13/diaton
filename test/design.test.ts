@@ -117,7 +117,7 @@ test('base and feature CSS use theme tokens for light-theme safety and define dr
   // Responsive Now Playing rules (with overflow clip to prevent (+) button bleed),
   // header ellipsis, hover-stable planner tools, tabbed settings, and stacked reorder bar.
   assert.match(feature, /@container now-playing-bar-left-container \(max-width:\s*540px\)/);
-  assert.match(feature, /\.crate-np-info\s*\{[^}]*min-width:\s*72px;/s);
+  assert.match(feature, /\.crate-np-info\s*\{[^}]*min-width:\s*120px;/s);
   assert.match(feature, /\.crate-np\s*\{[^}]*overflow:\s*hidden;/s);
   assert.match(feature, /\.crateHeaderCol \.crateheader\s*\{[^}]*text-overflow:\s*ellipsis;/s);
   assert.match(feature, /\.crate-plan__tools\s*\{[^}]*position:\s*absolute;/s);
@@ -126,4 +126,41 @@ test('base and feature CSS use theme tokens for light-theme safety and define dr
   assert.match(feature, /\.crate-drawer\s*\{[^}]*-webkit-app-region:\s*no-drag;/s);
   assert.match(feature, /\.crate-drawer__heading\s*\{[^}]*min-width:\s*0;/s);
   assert.match(feature, /\.crate-plan__reorder-bar\s*\{[^}]*flex-direction:\s*column;/s);
+});
+
+test('error text, control boundaries, and dimmed wheel keys meet WCAG 2.2 AA contrast thresholds', () => {
+  const compositeAlpha = (fg: [number, number, number], bgHex: string, alpha: number) => {
+    const bg = toRgb(bgHex)!;
+    const toHex = (n: number) => Math.round(n).toString(16).padStart(2, '0');
+    const r = bg[0] * (1 - alpha) + fg[0] * alpha;
+    const g = bg[1] * (1 - alpha) + fg[1] * alpha;
+    const b = bg[2] * (1 - alpha) + fg[2] * alpha;
+    return `#${toHex(r)}${toHex(g)}${toHex(b)}`;
+  };
+
+  // 1. Error text (#f3727f) >= 4.5:1 across all Spotify dark surfaces.
+  for (const surface of ['#121212', '#1f1f1f', '#282828']) {
+    const ratio = contrastRatio('#f3727f', surface);
+    assert.ok(ratio >= 4.5, `#f3727f on ${surface} is ${ratio.toFixed(2)}:1 (< 4.5:1)`);
+  }
+
+  // 2. Control border / switch track (rgba(255,255,255,0.42)) >= 3.0:1 against dark surfaces & field fill.
+  const fieldOnCard = compositeAlpha([255, 255, 255], '#1f1f1f', 0.07);
+  for (const surface of ['#121212', '#1f1f1f', '#282828']) {
+    const borderHex = compositeAlpha([255, 255, 255], surface, 0.42);
+    const outerRatio = contrastRatio(borderHex, surface);
+    assert.ok(outerRatio >= 3.0, `control border on ${surface} is ${outerRatio.toFixed(2)}:1`);
+    const thumbRatio = contrastRatio('#ffffff', borderHex);
+    assert.ok(thumbRatio >= 3.0, `switch thumb on ${borderHex} is ${thumbRatio.toFixed(2)}:1`);
+  }
+  const borderOnCard = compositeAlpha([255, 255, 255], '#1f1f1f', 0.42);
+  assert.ok(contrastRatio(borderOnCard, fieldOnCard) >= 3.0);
+
+  // 3. Dimmed wheel keys (opacity 0.72 composited over #1f1f1f) preserve >= 4.5:1 dark-ink legibility.
+  for (const [code, fill] of Object.entries(KEY_COLORS)) {
+    const rgb = toRgb(fill)!;
+    const dimmedFill = compositeAlpha(rgb as [number, number, number], '#1f1f1f', 0.72);
+    const ratio = contrastRatio('#0a0a0a', dimmedFill);
+    assert.ok(ratio >= 4.5, `dimmed ${code} (${dimmedFill}) ink ratio is ${ratio.toFixed(2)}:1`);
+  }
 });

@@ -35,9 +35,9 @@
 .crate-chip[role='button']:hover {
   filter: brightness(1.06);
 }
-.crate-chip[data-camelot]:active,
-.crate-chip[role='button']:active {
-  transform: scale(0.96);
+.crate-chip[data-camelot]:not(:disabled):active,
+.crate-chip[role='button']:not(:disabled):active {
+  transform: scale(0.97);
 }
 .crate-chip[aria-pressed='true'] {
   box-shadow: 0 0 0 2px var(--crate-text);
@@ -99,12 +99,12 @@
     border-color var(--crate-dur) var(--crate-ease),
     transform var(--crate-dur) var(--crate-ease);
 }
-.crate-btn:hover {
+.crate-btn:hover:not(:disabled) {
   background: var(--crate-hover);
   border-color: var(--crate-text);
 }
-.crate-btn:active {
-  transform: scale(0.98);
+.crate-btn:not(:disabled):active {
+  transform: scale(0.97);
   background: var(--crate-press);
 }
 .crate-btn:disabled {
@@ -116,10 +116,30 @@
   border-color: transparent;
   color: var(--crate-ink-on-accent);
 }
-.crate-btn--primary:hover {
+.crate-btn--primary:hover:not(:disabled) {
   background: var(--crate-accent);
   filter: brightness(1.08);
   border-color: transparent;
+}
+.crate-btn--danger {
+  border-color: var(--crate-status-err);
+  background: transparent;
+  color: var(--crate-status-err);
+}
+.crate-btn--danger:hover:not(:disabled) {
+  background: var(--crate-hover-strong);
+  border-color: var(--crate-status-err);
+  color: var(--crate-status-err);
+}
+.crate-btn--toggle[aria-pressed='true'] {
+  border-color: var(--crate-accent);
+  background: var(--crate-hover-strong);
+  color: var(--crate-accent);
+}
+.crate-btn--toggle[aria-pressed='true']:hover:not(:disabled) {
+  border-color: var(--crate-accent);
+  background: var(--crate-press);
+  color: var(--crate-accent);
 }
 /* Square, icon-only: the button is as wide as it is tall. */
 .crate-btn--icon {
@@ -149,7 +169,7 @@
 .crate-field {
   min-height: var(--crate-btn-h);
   padding: 0 var(--crate-s3);
-  border: 1px solid var(--crate-border);
+  border: 1px solid var(--crate-border-control);
   border-radius: var(--crate-r-sm);
   background: var(--crate-surface-field);
   color: var(--crate-text);
@@ -304,6 +324,8 @@
   .crate-btn:active,
   .crate-chip[data-camelot],
   .crate-chip[data-camelot]:active,
+  .crate-chip[role='button'],
+  .crate-chip[role='button']:active,
   .crate-segmented__item,
   .crate-field,
   .crate-switch,
@@ -311,7 +333,8 @@
     transition: none;
   }
   .crate-btn:active,
-  .crate-chip[data-camelot]:active {
+  .crate-chip[data-camelot]:active,
+  .crate-chip[role='button']:active {
     transform: none;
   }
 }

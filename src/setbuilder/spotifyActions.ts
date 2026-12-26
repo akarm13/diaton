@@ -259,7 +259,10 @@ function playUriWithSeek(
   return started;
 }
 
-export function previewButton(uri, { durationMs = null }: { durationMs?: number | null } = {}) {
+export function previewButton(
+  uri,
+  { durationMs = null, title = '' }: { durationMs?: number | null; title?: string } = {},
+) {
   const button = el('button', 'crate-btn crate-btn--ghost crate-btn--icon');
   button.type = 'button';
   button.dataset.crateFocus = `preview:${uri}`;
@@ -268,7 +271,7 @@ export function previewButton(uri, { durationMs = null }: { durationMs?: number 
   button.title = dropOn
     ? 'Preview from drop (Shift+click for 0:00)'
     : 'Preview (Shift+click for drop)';
-  button.setAttribute('aria-label', 'Preview');
+  button.setAttribute('aria-label', title ? `Preview ${title}` : 'Preview');
   button.addEventListener('click', (event) => {
     event.stopPropagation();
     const useDrop = event.shiftKey ? !CONFIG.previewAtDrop : Boolean(CONFIG.previewAtDrop);
@@ -420,11 +423,7 @@ export function nudgePreview(deltaMs: number): boolean {
 export function buildAuditionBar(onToggleDrop?: () => void) {
   const bar = el('div', 'crate-audition');
 
-  const dropPill = el(
-    'button',
-    `crate-drawer__pill${CONFIG.previewAtDrop ? ' crate-drawer__pill--active' : ''}`,
-    'Preview @ drop',
-  );
+  const dropPill = el('button', 'crate-btn crate-btn--small crate-btn--toggle', 'Preview @ drop');
   dropPill.type = 'button';
   dropPill.dataset.crateFocus = 'audition:drop';
   dropPill.setAttribute('aria-pressed', String(Boolean(CONFIG.previewAtDrop)));
@@ -433,7 +432,6 @@ export function buildAuditionBar(onToggleDrop?: () => void) {
     CONFIG.previewAtDrop = !CONFIG.previewAtDrop;
     saveConfig();
     document.dispatchEvent(new CustomEvent('crate-config-changed'));
-    dropPill.classList.toggle('crate-drawer__pill--active', CONFIG.previewAtDrop);
     dropPill.setAttribute('aria-pressed', String(CONFIG.previewAtDrop));
     onToggleDrop?.();
   });
@@ -647,7 +645,17 @@ export function exportLinkNote(format, linked, total) {
   if (total === 0) return '';
   const app = format === 'xml' ? 'Rekordbox' : 'A player';
   if (linked === total) {
-    return `Exported ${total} track${total === 1 ? '' : 's'}, all linked to your downloaded files.`;
+    if (total === 1) {
+      return 'Exported 1 track, linked to your downloaded file.';
+    }
+    return `Exported ${total} tracks, all linked to your downloaded files.`;
+  }
+  if (total === 1 && linked === 0) {
+    const singleRest =
+      format === 'xml'
+        ? 'it carries name, key and BPM only'
+        : 'it is a Spotify link, which most players cannot open';
+    return `This track is not downloaded. ${app} can only load files on this computer, so ${singleRest}.`;
   }
   const rest =
     format === 'xml'
@@ -662,6 +670,7 @@ export function exportLinkNote(format, linked, total) {
 /** M3U8, Rekordbox XML, CSV and Copy text, shared by Set Builder and Set Planner. */
 export function buildExportButtons(getOrder, playlistName) {
   const actions = el('div', 'crate-drawer__actions');
+  const resolveName = () => (typeof playlistName === 'function' ? playlistName() : playlistName);
 
   const exportWithFiles = (button, format, build, mimeType) => {
     button.addEventListener('click', async () => {
@@ -669,8 +678,9 @@ export function buildExportButtons(getOrder, playlistName) {
       button.disabled = true;
       try {
         const order = getOrder();
+        const name = resolveName();
         const locations = await downloadedFilesByTrack();
-        triggerFileDownload(build(order, locations), setFileName(playlistName, format), mimeType);
+        triggerFileDownload(build(order, locations, name), setFileName(name, format), mimeType);
         const note = exportLinkNote(format, countLinked(order, locations), order.length);
         if (note) notify(note);
       } finally {
@@ -685,7 +695,7 @@ export function buildExportButtons(getOrder, playlistName) {
   exportWithFiles(
     m3uBtn,
     'm3u8',
-    (order, locations) => exportM3U8(order, { title: playlistName, locations }),
+    (order, locations, name) => exportM3U8(order, { title: name, locations }),
     'audio/x-mpegurl;charset=utf-8',
   );
 
@@ -695,7 +705,7 @@ export function buildExportButtons(getOrder, playlistName) {
   exportWithFiles(
     xmlBtn,
     'xml',
-    (order, locations) => exportRekordboxXML(order, { playlistName, locations }),
+    (order, locations, name) => exportRekordboxXML(order, { playlistName: name, locations }),
     'application/xml;charset=utf-8',
   );
 
@@ -705,7 +715,7 @@ export function buildExportButtons(getOrder, playlistName) {
   csvBtn.addEventListener('click', () => {
     triggerFileDownload(
       exportCSV(getOrder()),
-      setFileName(playlistName, 'csv'),
+      setFileName(resolveName(), 'csv'),
       'text/csv;charset=utf-8',
     );
   });
@@ -717,11 +727,20 @@ export function buildExportButtons(getOrder, playlistName) {
     try {
       await navigator.clipboard.writeText(setlistText(getOrder()));
       copyBtn.textContent = 'Copied';
-      setTimeout(() => {
+      copyBtn.setAttribute?.('aria-label', 'Copied');
+      const timer = setTimeout(() => {
         copyBtn.textContent = 'Copy text';
+        copyBtn.removeAttribute?.('aria-label');
       }, 1500);
+      (timer as any)?.unref?.();
     } catch {
       copyBtn.textContent = 'Copy failed';
+      copyBtn.setAttribute?.('aria-label', 'Copy failed');
+      const timer = setTimeout(() => {
+        copyBtn.textContent = 'Copy text';
+        copyBtn.removeAttribute?.('aria-label');
+      }, 2000);
+      (timer as any)?.unref?.();
     }
   });
 

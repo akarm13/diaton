@@ -300,6 +300,7 @@ export function mountNowPlaying(widget) {
     keyHost = el('span', 'crate-np__key');
     metaHost = el('span', 'crate-np__meta');
     nextUpHost = el('span', 'crate-nextup');
+    nextUpHost.setAttribute('role', 'status');
     capsule.append(keyHost, metaHost, nextUpHost);
   } else {
     keyHost = capsule.querySelector('.crate-np__key');
@@ -307,6 +308,7 @@ export function mountNowPlaying(widget) {
     nextUpHost = capsule.querySelector('.crate-nextup');
     if (!nextUpHost) {
       nextUpHost = el('span', 'crate-nextup');
+      nextUpHost.setAttribute('role', 'status');
       capsule.appendChild(nextUpHost);
     }
   }
@@ -356,16 +358,21 @@ function renderKey(info, trackUri) {
   const spoken = camelot
     ? `${keyName(info.key, info.mode)} (${camelot})${uncertain ? `, ${UNCERTAIN_KEY_LABEL}` : ''}`
     : '';
+  const matchingNow = Boolean(getFilterState().matchNowPlaying);
   const chip = createChip(CONFIG.camelot && camelot ? camelot : '', label, {
     interactive: Boolean(camelot),
-    pressed: Boolean(getFilterState().matchNowPlaying),
+    pressed: matchingNow,
     camelot: camelot || '',
     tempo: info.tempo,
     source: info.source || info.keySource || 'audio-features',
     uri: trackUri,
     nowPlaying: true,
     uncertain,
-    ariaLabel: camelot ? `${spoken} — click to match Now Playing` : undefined,
+    ariaLabel: camelot
+      ? matchingNow
+        ? `${spoken} — matching Now Playing, click to clear`
+        : `${spoken} — click to match Now Playing`
+      : undefined,
   });
   if (trackUri !== animatedUri) {
     chip.classList.add('crate-animate');

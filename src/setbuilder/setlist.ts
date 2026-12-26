@@ -28,7 +28,8 @@ import {
 } from '../spotify/playlistReorder.ts';
 import { isTrackUri, parseTrackId } from '../spotify/uri.ts';
 import { keyChip } from '../ui/chip.ts';
-import { ICON_LOCK, ICON_PIN_END, ICON_PIN_START } from '../ui/icons.ts';
+import { ICON_FIT_CLASH, ICON_LOCK, ICON_PIN_END, ICON_PIN_START } from '../ui/icons.ts';
+import { ESCAPE_PRIORITY, pushEscapeHandler } from '../ui/overlays.ts';
 import { el } from '../utils/dom.ts';
 import { openDrawer } from './drawer.ts';
 import { createArcGraph } from './arcGraph.ts';
@@ -94,6 +95,8 @@ export {
 };
 
 const MAX_ROWS = 250;
+const CHEVRON_SVG =
+  '<svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5L6 7.5L9 4.5"/></svg>';
 
 function leftOutNotice(leftOut) {
   const count = leftOut.length;
@@ -167,15 +170,25 @@ export async function openSetPlanner(uris) {
   const playlistUri = isPlaylistView ? `spotify:playlist:${pathId}` : null;
 
   let unsubscribeDownload = null;
+  let removeInnerEscape: (() => void) | null = null;
+  let dragCleanups: Array<() => void> = [];
   let reorderAbortController: AbortController | null = null;
   let renderFooterFn: (() => void) | null = null;
   let dlProgress = getDownloadProgress();
+
+  const clearDragCleanups = () => {
+    for (const detach of dragCleanups) detach?.();
+    dragCleanups = [];
+  };
 
   const drawer = openDrawer({
     title: 'Order as a set',
     subtitle: isSelectionMode ? `${selected.length} selected tracks` : 'Reading the list…',
     body: el('p', 'crate-drawer__empty', 'Reading track list…'),
     onClose: () => {
+      clearDragCleanups();
+      removeInnerEscape?.();
+      removeInnerEscape = null;
       if (reorderAbortController && !reorderAbortController.signal.aborted) {
         reorderAbortController.abort(new DOMException('Drawer closed', 'AbortError'));
       }
@@ -252,14 +265,28 @@ export async function openSetPlanner(uris) {
   let reorderActionLabel = 'Reordering';
   let reorderProgress = { done: 0, total: 0 };
   let conflictBackupUris: string[] | null = null;
+  let customPlaylistName: string | null = null;
+
+  removeInnerEscape = pushEscapeHandler(ESCAPE_PRIORITY.DRAWER_INNER, () => {
+    if (confirmingReorder) {
+      confirmingReorder = false;
+      renderFooter();
+      return true;
+    }
+    if (openBridgeSeamIndex !== null) {
+      openBridgeSeamIndex = null;
+      render();
+      return true;
+    }
+    return false;
+  });
 
   const render = () => {
+    clearDragCleanups();
     const state = session.getState();
     const { ordered, analysis, arc, excludeOutliers, excludedCount, manual } = state;
     const roughCount = analysis.roughIndices.length;
     const arcLabel = ARC_PRESETS.find((p) => p.id === arc)?.label || 'Smooth';
-    // A set ordered by hand is not the arc's order, so it is not saved under the arc's name.
-    const setName = `Diaton Set (${manual ? 'Custom' : arcLabel})`;
     const runtimeLabel = formatApproxRuntime(ordered);
     const bpmSpanLabel = formatBpmSpan(ordered);
 
@@ -318,9 +345,11 @@ export async function openSetPlanner(uris) {
     // Say which tracks are missing from the set, and why, before anything is saved or exported.
     if (leftOut.length > 0) bodyFrag.appendChild(leftOutNotice(leftOut));
 
-    // Arc preset selector + collapsed Options disclosure.
+    // Arc preset selector + immediate manual-mode apply notice + collapsed Options disclosure.
     const arcSection = el('div', 'crate-drawer__section');
     const pills = el('div', 'crate-drawer__pills');
+    pills.setAttribute('role', 'group');
+    pills.setAttribute('aria-label', 'Set arc');
     for (const preset of ARC_PRESETS) {
       const pill = el(
         'button',
@@ -342,6 +371,31 @@ export async function openSetPlanner(uris) {
     }
     arcSection.appendChild(pills);
 
+    // Placed directly below the arc pills so clicking an arc while in manual order shows
+    // the Apply / Re-order action immediately next to the clicked control.
+    if (manual) {
+      const notice = el('div', 'crate-plan__notice');
+      notice.appendChild(
+        el(
+          'span',
+          '',
+          `You moved tracks by hand, so this order is kept. Re-order sequences it again as ${arcLabel}; locked and pinned tracks stay where they are.`,
+        ),
+      );
+      const reorderBtn = el('button', 'crate-btn crate-btn--small', 'Re-order');
+      reorderBtn.type = 'button';
+      reorderBtn.dataset.crateFocus = 'reorder';
+      reorderBtn.addEventListener('click', () => {
+        session.reorder();
+        openBridgeSeamIndex = null;
+        persistPlanner();
+        announcement = `re-ordered as ${arcLabel}`;
+        render();
+      });
+      notice.appendChild(reorderBtn);
+      arcSection.appendChild(notice);
+    }
+
     const optionsSummary = activeOptionSummary(state);
     const optionsToggle = el('button', 'crate-plan__options-toggle');
     optionsToggle.type = 'button';
@@ -353,8 +407,12 @@ export async function openSetPlanner(uris) {
     if (optionsSummary) {
       optionsLeft.appendChild(el('span', 'crate-plan__options-summary', optionsSummary));
     }
-    const optionsChevron = el('span', 'crate-plan__options-chevron', optionsOpen ? '▴' : '▾');
+    const optionsChevron = el(
+      'span',
+      `crate-plan__options-chevron${optionsOpen ? ' crate-plan__options-chevron--open' : ''}`,
+    );
     optionsChevron.setAttribute('aria-hidden', 'true');
+    optionsChevron.innerHTML = CHEVRON_SVG;
     optionsToggle.append(optionsLeft, optionsChevron);
     optionsToggle.addEventListener('click', () => {
       optionsOpen = !optionsOpen;
@@ -447,31 +505,6 @@ export async function openSetPlanner(uris) {
     );
     arcSection.appendChild(optionsPanel);
 
-    // Once a track has been moved by hand the arc no longer reorders on its own: say so, and offer
-    // the one action that does.
-    if (manual) {
-      const notice = el('div', 'crate-plan__notice');
-      notice.appendChild(
-        el(
-          'span',
-          '',
-          `You moved tracks by hand, so this order is kept. Re-order sequences it again as ${arcLabel}; locked and pinned tracks stay where they are.`,
-        ),
-      );
-      const reorderBtn = el('button', 'crate-btn crate-btn--small', 'Re-order');
-      reorderBtn.type = 'button';
-      reorderBtn.dataset.crateFocus = 'reorder';
-      reorderBtn.addEventListener('click', () => {
-        session.reorder();
-        openBridgeSeamIndex = null;
-        persistPlanner();
-        announcement = `re-ordered as ${arcLabel}`;
-        render();
-      });
-      notice.appendChild(reorderBtn);
-      arcSection.appendChild(notice);
-    }
-
     if (state.excludableCount > 0 || excludedCount > 0) {
       const controls = el('div', 'crate-drawer__actions');
       const outlierCount = state.excludableCount;
@@ -540,10 +573,18 @@ export async function openSetPlanner(uris) {
           const seamEl = el(
             'div',
             `crate-drawer__seam${isRough ? ' crate-drawer__seam--rough' : ''}`,
-            // A clash says what clashes, in Next Up's words; a clean seam just shows the move (and
-            // the meter to check, which the summary carries itself).
-            isRough ? `${transitionWord(seam)} · ${seam.summary}` : seam.summary,
           );
+          const seamText = el('span', 'crate-drawer__seam-text');
+          if (isRough) {
+            const clashIcon = el('span', 'crate-drawer__seam-icon');
+            clashIcon.setAttribute('aria-hidden', 'true');
+            clashIcon.innerHTML = ICON_FIT_CLASH;
+            seamText.appendChild(clashIcon);
+          }
+          seamText.appendChild(
+            el('span', '', isRough ? `${transitionWord(seam)} · ${seam.summary}` : seam.summary),
+          );
+          seamEl.appendChild(seamText);
           list.appendChild(seamEl);
 
           if (isRough) {
@@ -570,15 +611,15 @@ export async function openSetPlanner(uris) {
                 for (const pick of bridges) {
                   const item = el('div', 'crate-plan__bridge-item');
                   const desc = el('span', 'crate-plan__bridge-desc');
+                  const headRow = el('span', 'crate-plan__bridge-head');
+                  const titleText = pick.track.artist
+                    ? `${pick.track.title} — ${pick.track.artist}`
+                    : pick.track.title;
+                  const titleSpan = el('span', 'crate-plan__bridge-title', titleText);
+                  titleSpan.title = titleText;
+                  headRow.append(keyChip(pick.track.camelot, { small: true }), titleSpan);
                   desc.append(
-                    keyChip(pick.track.camelot, { small: true }),
-                    el(
-                      'span',
-                      'crate-plan__bridge-title',
-                      pick.track.artist
-                        ? `${pick.track.title} — ${pick.track.artist}`
-                        : pick.track.title,
-                    ),
+                    headRow,
                     el(
                       'span',
                       'crate-plan__bridge-hops',
@@ -586,7 +627,12 @@ export async function openSetPlanner(uris) {
                     ),
                   );
                   const itemActions = el('div', 'crate-drawer__actions');
-                  itemActions.appendChild(previewButton(pick.track.uri));
+                  itemActions.appendChild(
+                    previewButton(pick.track.uri, {
+                      durationMs: pick.track.duration_ms,
+                      title: pick.track.title,
+                    }),
+                  );
                   const insertBtn = el('button', 'crate-btn crate-btn--small', 'Bridge here');
                   insertBtn.type = 'button';
                   insertBtn.dataset.crateFocus = `bridge:${i}:${pick.track.uri}`;
@@ -682,6 +728,41 @@ export async function openSetPlanner(uris) {
       );
       // A pin already holds the track; the lock has nothing to add until the pin is released.
       lockBtn.disabled = isStart || isEnd;
+      if (!held && visible.length > 1) {
+        const canUp = session.moveTarget(track.uri, -1) >= 0;
+        const canDown =
+          session.moveTarget(track.uri, 1) >= 0 &&
+          session.moveTarget(track.uri, 1) < visible.length;
+        const upBtn = el(
+          'button',
+          'crate-btn crate-btn--ghost crate-btn--icon crate-plan__tool',
+          '↑',
+        );
+        upBtn.type = 'button';
+        upBtn.dataset.crateFocus = `up:${track.uri}`;
+        upBtn.disabled = !canUp;
+        upBtn.title = 'Move up';
+        upBtn.setAttribute('aria-label', `Move up: ${track.title}`);
+        upBtn.addEventListener('click', (event) => {
+          event.stopPropagation();
+          moveByKey(track, -1);
+        });
+        const downBtn = el(
+          'button',
+          'crate-btn crate-btn--ghost crate-btn--icon crate-plan__tool',
+          '↓',
+        );
+        downBtn.type = 'button';
+        downBtn.dataset.crateFocus = `down:${track.uri}`;
+        downBtn.disabled = !canDown;
+        downBtn.title = 'Move down';
+        downBtn.setAttribute('aria-label', `Move down: ${track.title}`);
+        downBtn.addEventListener('click', (event) => {
+          event.stopPropagation();
+          moveByKey(track, 1);
+        });
+        tools.append(upBtn, downBtn);
+      }
       tools.append(
         tool(
           'start',
@@ -724,24 +805,26 @@ export async function openSetPlanner(uris) {
       });
 
       if (!held) {
-        attachRowDrag(row, i, rowNodes, {
-          scrollHost: drawer.bodyEl,
-          onDrop: (toIndex) => {
-            dragJustEnded = true;
-            setTimeout(() => {
-              dragJustEnded = false;
-            }, 0);
-            if (toIndex === i) return;
-            session.move(track.uri, toIndex);
-            // Dropped where only held tracks are, it has nowhere to go and stays put.
-            if (place(track.uri) === i + 1) return;
-            afterEdit(
-              track.uri,
-              `${track.title} moved to ${place(track.uri)} of ${ordered.length}`,
-            );
-            focusRow(drawer.bodyEl, track.uri);
-          },
-        });
+        dragCleanups.push(
+          attachRowDrag(row, i, rowNodes, {
+            scrollHost: drawer.bodyEl,
+            onDrop: (toIndex) => {
+              dragJustEnded = true;
+              setTimeout(() => {
+                dragJustEnded = false;
+              }, 0);
+              if (toIndex === i) return;
+              session.move(track.uri, toIndex);
+              // Dropped where only held tracks are, it has nowhere to go and stays put.
+              if (place(track.uri) === i + 1) return;
+              afterEdit(
+                track.uri,
+                `${track.title} moved to ${place(track.uri)} of ${ordered.length}`,
+              );
+              focusRow(drawer.bodyEl, track.uri);
+            },
+          }),
+        );
       }
 
       rowNodes.push(row);
@@ -766,7 +849,9 @@ export async function openSetPlanner(uris) {
     const state = session.getState();
     const { ordered, arc, manual } = state;
     const arcLabel = ARC_PRESETS.find((p) => p.id === arc)?.label || 'Smooth';
-    const setName = `Diaton Set (${manual ? 'Custom' : arcLabel})`;
+    const defaultSetName = `Diaton Set (${manual ? 'Custom' : arcLabel})`;
+    const resolveSetName = () =>
+      (customPlaylistName !== null ? customPlaylistName.trim() : '') || defaultSetName;
 
     // Evaluate 9 in-place reorder gates on single-playlist views.
     let plannedTarget = null;
@@ -1045,6 +1130,19 @@ export async function openSetPlanner(uris) {
       }
     }
 
+    const nameWrap = el('div', 'crate-builder__foot-name');
+    const nameInput = el('input', 'crate-field crate-builder__name-input') as HTMLInputElement;
+    nameInput.type = 'text';
+    nameInput.dataset.crateFocus = 'playlist-name';
+    nameInput.setAttribute('aria-label', 'Playlist name');
+    nameInput.placeholder = defaultSetName;
+    nameInput.value = customPlaylistName ?? defaultSetName;
+    nameInput.addEventListener('input', () => {
+      customPlaylistName = nameInput.value;
+    });
+    nameWrap.appendChild(nameInput);
+    footFrag.appendChild(nameWrap);
+
     const primaryActions = el('div', 'crate-drawer__actions');
 
     const queueBtn = el('button', 'crate-btn crate-btn--primary', 'Queue in Spotify');
@@ -1060,15 +1158,19 @@ export async function openSetPlanner(uris) {
     saveBtn.dataset.crateFocus = 'save';
     saveBtn.addEventListener('click', async () => {
       saveBtn.disabled = true;
-      await saveAsNewPlaylist(
-        setName,
-        ordered.map((t) => t.uri),
-      );
-      saveBtn.disabled = false;
+      try {
+        await saveAsNewPlaylist(
+          resolveSetName(),
+          ordered.map((t) => t.uri),
+        );
+      } finally {
+        saveBtn.disabled = false;
+      }
     });
 
     primaryActions.append(queueBtn, saveBtn);
 
+    let disabledReorderReason = '';
     if (isPlaylistView) {
       const reorderPlaylistBtn = el(
         'button',
@@ -1080,6 +1182,7 @@ export async function openSetPlanner(uris) {
       reorderPlaylistBtn.disabled = !reorderEligibility.ok || reorderRunning || confirmingReorder;
       if (!reorderEligibility.ok && reorderEligibility.reason) {
         reorderPlaylistBtn.title = reorderEligibility.reason;
+        if (!reorderMetaLoading) disabledReorderReason = reorderEligibility.reason;
       }
       reorderPlaylistBtn.addEventListener('click', () => {
         if (reorderPlaylistBtn.disabled) return;
@@ -1115,10 +1218,13 @@ export async function openSetPlanner(uris) {
       primaryActions.appendChild(dlBtn);
     }
 
-    footFrag.append(
-      primaryActions,
-      buildExportButtons(() => session.getState().ordered, setName),
-    );
+    footFrag.appendChild(primaryActions);
+    if (disabledReorderReason) {
+      footFrag.appendChild(
+        el('p', 'crate-plan__reorder-hint', `Reorder unavailable: ${disabledReorderReason}`),
+      );
+    }
+    footFrag.appendChild(buildExportButtons(() => session.getState().ordered, resolveSetName));
     drawer.setFooter(footFrag);
   };
 

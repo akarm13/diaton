@@ -99,7 +99,7 @@ export function HealthBlock({
 
   return (
     <div className="crate-health">
-      <div className="crate-health__lines">
+      <div className="crate-health__lines" role="status">
         {lines.map((line, index) => (
           <div
             key={`${line.level}-${index}`}
@@ -119,7 +119,11 @@ export function HealthBlock({
         <button
           type="button"
           className="crate-btn crate-btn--ghost"
-          aria-label="Copy diagnostics: versions and this status, as plain text"
+          aria-label={
+            copyLabel === 'Copy diagnostics'
+              ? 'Copy diagnostics: versions and this status, as plain text'
+              : `Copy diagnostics (${copyLabel})`
+          }
           onClick={() => {
             void handleCopy();
           }}
@@ -135,13 +139,22 @@ export function HealthBlock({
 }
 
 export function ResetRow() {
-  const { useEffect, useState } = getReact();
+  const { useEffect, useRef, useState } = getReact();
   const [confirming, setConfirming] = useState(false);
+  const resetBtnRef = useRef<HTMLButtonElement | null>(null);
+  const confirmFirstRef = useRef<HTMLButtonElement | null>(null);
+  const didMountRef = useRef(false);
 
   useEffect(() => {
-    if (!confirming) return undefined;
-    const timer = setTimeout(() => setConfirming(false), 8000);
-    return () => clearTimeout(timer);
+    if (!didMountRef.current) {
+      didMountRef.current = true;
+      return;
+    }
+    if (confirming) {
+      confirmFirstRef.current?.focus();
+    } else {
+      resetBtnRef.current?.focus();
+    }
   }, [confirming]);
 
   const applyReset = (keepBridge: boolean, message: string) => {
@@ -158,14 +171,20 @@ export function ResetRow() {
       hint="Restore display and field options to defaults. Your download settings are kept unless you choose Reset all."
     >
       {!confirming ? (
-        <button type="button" className="crate-btn" onClick={() => setConfirming(true)}>
+        <button
+          ref={resetBtnRef}
+          type="button"
+          className="crate-btn"
+          onClick={() => setConfirming(true)}
+        >
           Reset
         </button>
       ) : (
         <>
           <button
+            ref={confirmFirstRef}
             type="button"
-            className="crate-btn crate-btn--primary"
+            className="crate-btn"
             onClick={() =>
               applyReset(true, 'Diaton display settings reset (download settings kept)')
             }
@@ -174,7 +193,7 @@ export function ResetRow() {
           </button>
           <button
             type="button"
-            className="crate-btn"
+            className="crate-btn crate-btn--danger"
             onClick={() => applyReset(false, 'All Diaton settings reset')}
           >
             Reset all
