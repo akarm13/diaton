@@ -14,7 +14,7 @@ import { createChip } from '../src/ui/chip.ts';
 import { CACHE_SCHEMA_VERSION, trackDb } from '../src/data/trackCache.ts';
 import { camelotFromKey, keyName } from '../src/music/theory.ts';
 import { MARK_SVG } from '../src/ui/icon.ts';
-import { openSettings } from '../src/ui/settings.tsx';
+import { SettingsDialog, openSettings } from '../src/ui/settings.tsx';
 import { VERSION } from '../src/version.ts';
 
 function h(tag: string, className = '', text?: string) {
@@ -227,6 +227,128 @@ async function settle(ms = 400) {
   await new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+async function verifyModalStability() {
+  // Mount Spicetify's exact <generic-modal> wrapper & CSS (including a 15px non-overlay scrollbar
+  // like Windows CEF) and verify zero bounding-box shift across tabs, pills, and live-preview toggles.
+  const style = document.createElement('style');
+  style.textContent = `
+    generic-modal :where(.GenericModal__overlay) { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; background: rgba(0, 0, 0, .7); }
+    generic-modal :where(.spicetify-popup) { display: flex; max-height: calc(100vh - 64px); border-radius: 8px; overflow: hidden; }
+    generic-modal .main-trackCreditsModal-container { display: flex; flex-direction: column; width: 524px; max-width: 100%; min-height: 0; border-radius: 8px; color: #fff; background-color: #282828; }
+    generic-modal .main-trackCreditsModal-header { display: flex; flex: 0 0 auto; align-items: center; justify-content: space-between; gap: 16px; padding: 24px; }
+    generic-modal .main-trackCreditsModal-mainSection { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 0 24px 24px; }
+    generic-modal .crate-settings-body::-webkit-scrollbar { width: 15px; background: #1e1e1e; }
+    generic-modal .crate-settings-body::-webkit-scrollbar-thumb { background: #555; }
+  `;
+  document.head.appendChild(style);
+
+  (globalThis as any).showcaseHelper = {
+    health: {
+      ok: true,
+      version: VERSION,
+      mode: 'local',
+      tiddl_available: true,
+      tidal_signed_in: true,
+      ffmpeg_available: true,
+      download_root: '/Users/you/Music/Diaton',
+    },
+    jobs: [
+      {
+        id: 'a'.repeat(32),
+        status: 'downloaded',
+        file: `/Users/you/Music/Diaton/${TRACKS[0].artist} - ${TRACKS[0].title} [1].flac`,
+        saved_locally: true,
+      },
+    ],
+  };
+
+  const gm = document.createElement('generic-modal');
+  gm.innerHTML = `
+    <div class="GenericModal__overlay" style="z-index: 100;">
+      <div class="GenericModal spicetify-popup" tabindex="-1" role="dialog" aria-modal="true">
+        <div class="spicetify-popup-container main-trackCreditsModal-container">
+          <div class="spicetify-popup-header main-trackCreditsModal-header">
+            <h1 class="spicetify-popup-title">Diaton v${VERSION}</h1>
+          </div>
+          <div class="spicetify-popup-content main-trackCreditsModal-mainSection">
+            <main class="main-trackCreditsModal-originalCredits"></main>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+  document.body.appendChild(gm);
+  const main = gm.querySelector('main')!;
+  const root = (globalThis as any).Spicetify.ReactDOM.createRoot(main);
+  root.render((globalThis as any).Spicetify.React.createElement(SettingsDialog));
+  await settle(500);
+
+  const rectSnap = (el: Element) => {
+    const r = el.getBoundingClientRect();
+    return {
+      x: Math.round(r.x * 100) / 100,
+      y: Math.round(r.y * 100) / 100,
+      w: Math.round(r.width * 100) / 100,
+      h: Math.round(r.height * 100) / 100,
+    };
+  };
+  const sameRect = (
+    a: ReturnType<typeof rectSnap>,
+    b: ReturnType<typeof rectSnap>,
+    label: string,
+  ) => {
+    if (
+      Math.abs(a.x - b.x) > 0.5 ||
+      Math.abs(a.y - b.y) > 0.5 ||
+      Math.abs(a.w - b.w) > 0.5 ||
+      Math.abs(a.h - b.h) > 0.5
+    ) {
+      throw new Error(`Layout shift on ${label}: ${JSON.stringify(a)} -> ${JSON.stringify(b)}`);
+    }
+  };
+
+  const container = gm.querySelector<HTMLElement>('.spicetify-popup-container')!;
+  const body = gm.querySelector<HTMLElement>('.crate-settings-body')!;
+  const tabs = Array.from(gm.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+  const baseModal = rectSnap(container);
+  const baseTabs = tabs.map(rectSnap);
+  const baseBodyClientW = body.clientWidth;
+
+  // 1. Segmented pill clicks & LivePreviewStrip field toggles inside Display & Fields
+  const preview = gm.querySelector<HTMLElement>('.crate-preview')!;
+  const basePreview = rectSnap(preview);
+  const radios = Array.from(
+    gm.querySelectorAll<HTMLButtonElement>(
+      '[role="radiogroup"][aria-label="BPM filter window"] [role="radio"]',
+    ),
+  );
+  const baseRadios = radios.map(rectSnap);
+  radios[3].click(); // "Key only"
+  await settle(60);
+  radios.forEach((btn, idx) => sameRect(baseRadios[idx], rectSnap(btn), `BPM pill ${idx}`));
+
+  const energySwitch = gm.querySelector<HTMLButtonElement>('[role="switch"][aria-label="Energy"]')!;
+  energySwitch.click();
+  await settle(60);
+  sameRect(basePreview, rectSnap(preview), 'LivePreviewStrip');
+
+  // 2. Switch across all 3 top tab pills and verify 0px modal, tab, or scrollbar-gutter shift
+  for (const tabIndex of [1, 2, 0]) {
+    tabs[tabIndex].click();
+    await settle(120);
+    sameRect(baseModal, rectSnap(container), `modal container on tab ${tabIndex}`);
+    tabs.forEach((t, idx) =>
+      sameRect(baseTabs[idx], rectSnap(t), `tab pill ${idx} on tab ${tabIndex}`),
+    );
+    if (body.clientWidth !== baseBodyClientW) {
+      throw new Error(
+        `Scrollbar gutter shift on tab ${tabIndex}: ${baseBodyClientW} -> ${body.clientWidth}`,
+      );
+    }
+  }
+  document.body.dataset.stabilityOk = 'true';
+}
+
 async function run() {
   initStyles();
   seedCache();
@@ -284,6 +406,8 @@ async function run() {
   } else if (scene === 'builder') {
     await app();
     await openSetBuilder(uriOf(TRACKS[0]));
+  } else if (scene === 'modal-stability') {
+    await verifyModalStability();
   } else if (scene === 'nowplaying') {
     await app();
   } else {

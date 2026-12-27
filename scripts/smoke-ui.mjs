@@ -117,6 +117,16 @@ const CHECKS = [
       assert.match(html, /class="[^"]*crate-download[^"]*"/, 'Recent download jobs render');
     },
   },
+  {
+    scene: 'modal-stability',
+    verify(html) {
+      assert.match(
+        html,
+        /data-stability-ok="true"/,
+        'Settings modal and pills remain 0px shift-free across tab and choice switches',
+      );
+    },
+  },
 ];
 
 for (const { scene, verify } of CHECKS) {

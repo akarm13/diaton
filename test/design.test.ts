@@ -123,6 +123,24 @@ test('base and feature CSS use theme tokens for light-theme safety and define dr
   assert.match(feature, /\.crate-plan__tools\s*\{[^}]*position:\s*absolute;/s);
   assert.match(feature, /\.crate-tabs\s*\{/);
   assert.match(feature, /\.crate-preview\s*\{/);
+  assert.match(
+    feature,
+    /generic-modal \.spicetify-popup:has\(\.crate-settings-dialog\)\s*\{[^}]*height:/s,
+  );
+  assert.match(
+    feature,
+    /generic-modal \.crate-settings-body\s*\{[^}]*scrollbar-gutter:\s*stable;/s,
+  );
+  assert.doesNotMatch(
+    feature,
+    /\.crate-tab\[aria-selected='true'\]\s*\{[^}]*font-weight:/s,
+    'active tab pill must not change font-weight and shift sibling pills',
+  );
+  assert.doesNotMatch(
+    base,
+    /\.crate-segmented__item\[aria-checked='true'\]\s*\{[^}]*font-weight:/s,
+    'active segmented pill must not change font-weight and resize pill bar',
+  );
   assert.match(feature, /\.crate-drawer\s*\{[^}]*-webkit-app-region:\s*no-drag;/s);
   assert.match(feature, /\.crate-drawer__heading\s*\{[^}]*min-width:\s*0;/s);
   assert.match(feature, /\.crate-plan__reorder-bar\s*\{[^}]*flex-direction:\s*column;/s);

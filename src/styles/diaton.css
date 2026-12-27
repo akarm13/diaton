@@ -616,16 +616,64 @@
 
 /* --- settings tabs, live preview & dependent rows -------------------------- */
 
+.crate-settings-dialog {
+  padding-bottom: var(--crate-s3);
+}
+generic-modal .spicetify-popup:has(.crate-settings-dialog) {
+  height: min(680px, calc(100vh - 64px));
+}
+generic-modal .spicetify-popup-container:has(.crate-settings-dialog),
+generic-modal
+  .spicetify-popup-container.main-trackCreditsModal-container:has(.crate-settings-dialog) {
+  width: min(600px, calc(100vw - 48px));
+  height: 100%;
+}
+generic-modal .spicetify-popup-content:has(.crate-settings-dialog),
+generic-modal
+  .spicetify-popup-content.main-trackCreditsModal-mainSection:has(.crate-settings-dialog) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding-bottom: 0;
+}
+generic-modal .spicetify-popup-content:has(.crate-settings-dialog) > main {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+generic-modal .crate-settings-dialog {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  padding-bottom: 0;
+}
+generic-modal .crate-settings-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  margin-inline-end: -14px;
+  padding-inline-end: 14px;
+  padding-bottom: var(--crate-s5);
+}
+
 .crate-tabs {
   position: sticky;
   top: 0;
   z-index: 3;
+  flex: 0 0 auto;
   display: flex;
   flex-wrap: wrap;
   gap: var(--crate-s2);
   padding: var(--crate-s1) 0 var(--crate-s3);
   margin-bottom: var(--crate-s3);
-  background-color: var(--spice-player, var(--spice-card, #282828));
+  background-color: var(
+    --spice-player,
+    var(--background-elevated-base, var(--spice-card, #282828))
+  );
   border-bottom: 1px solid var(--crate-border);
   font-family: var(--crate-font);
 }
@@ -657,7 +705,6 @@
 .crate-tab[aria-selected='true'] {
   background: var(--crate-text);
   color: var(--crate-ink-on-text);
-  font-weight: var(--crate-fw-bold);
 }
 .crate-tab:focus-visible {
   outline: 2px solid var(--crate-text);
@@ -681,6 +728,8 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--crate-s4);
+  min-height: 76px;
+  box-sizing: border-box;
   padding: var(--crate-s4);
   margin-bottom: var(--crate-s4);
   border: 0;
@@ -716,6 +765,7 @@
   pointer-events: none;
 }
 .crate-health-banner {
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -832,6 +882,13 @@
   border-radius: var(--crate-r-lg);
   background: var(--crate-surface-sunken);
   font-family: var(--crate-font);
+}
+.crate-setup--loading {
+  min-height: 216px;
+  box-sizing: border-box;
+}
+.crate-select-row .crate-row__hint {
+  min-height: calc(2 * 1.45em);
 }
 .crate-setup__title {
   font-size: var(--crate-fs-lead);
@@ -1338,7 +1395,6 @@
 .crate-drawer__pill--active {
   background: var(--crate-text);
   color: var(--crate-ink-on-text);
-  font-weight: var(--crate-fw-bold);
 }
 .crate-drawer__pill--active:hover {
   background: var(--crate-text);
@@ -2159,7 +2215,6 @@
 .crate-plan__seg-btn--active {
   background: var(--crate-text);
   color: var(--crate-ink-on-text);
-  font-weight: var(--crate-fw-bold);
 }
 .crate-plan__seg-btn--active:hover:not(:disabled) {
   background: var(--crate-text);
@@ -2478,8 +2533,9 @@
 }
 
 .crate-hpop {
-  min-width: 356px;
-  max-width: 388px;
+  width: 376px;
+  min-width: 0;
+  max-width: calc(100vw - 16px);
 }
 .crate-hpop__inner {
   display: flex;

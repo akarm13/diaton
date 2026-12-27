@@ -205,13 +205,13 @@ export function SettingsDialog({ initialSection = null }: { initialSection?: str
         : 'display';
 
   const [activeTab, setActiveTab] = useState<TabId>(initialTab);
-  const [downloadsVisited, setDownloadsVisited] = useState(initialTab === 'downloads');
   const [, setRevision] = useState(0);
   const [statusRefresh, setStatusRefresh] = useState(0);
   const [moreOpen, setMoreOpen] = useState(() =>
     DEPRECATED_FIELDS.some(([, , field]) => Boolean(CONFIG[field])),
   );
   const [lines, setLines] = useState<HealthLine[]>(() => healthLines(readHealthSnapshot()));
+  const bodyRef = useRef<HTMLDivElement | null>(null);
   const tabRefs = useRef<Record<TabId, HTMLButtonElement | null>>({
     display: null,
     downloads: null,
@@ -246,13 +246,13 @@ export function SettingsDialog({ initialSection = null }: { initialSection?: str
 
   const selectTab = (id: TabId, moveFocus = false) => {
     setActiveTab(id);
-    if (id === 'downloads') setDownloadsVisited(true);
     if (id === 'status') setStatusRefresh((n) => n + 1);
+    if (bodyRef.current) bodyRef.current.scrollTop = 0;
     if (moveFocus) tabRefs.current[id]?.focus();
   };
 
   return (
-    <div style={{ paddingBottom: 'var(--crate-s3)' }}>
+    <div className="crate-settings-dialog">
       <div className="crate-tabs" role="tablist" aria-label="Diaton settings sections">
         {tabDefs.map((def, index) => {
           const selected = activeTab === def.id;
@@ -313,132 +313,115 @@ export function SettingsDialog({ initialSection = null }: { initialSection?: str
         </div>
       ) : null}
 
-      <div
-        id="crate-panel-display"
-        className="crate-tab-panel"
-        role="tabpanel"
-        aria-labelledby="crate-tab-display"
-        hidden={activeTab !== 'display'}
-      >
-        <LivePreviewStrip config={CONFIG} />
+      <div ref={bodyRef} className="crate-settings-body">
+        <div
+          id="crate-panel-display"
+          className="crate-tab-panel"
+          role="tabpanel"
+          aria-labelledby="crate-tab-display"
+          hidden={activeTab !== 'display'}
+        >
+          <LivePreviewStrip config={CONFIG} />
 
-        <Section title="Key & Tempo" />
-        <ConfigToggle
-          field="key"
-          label="Key"
-          hint="Written musical key (e.g. F♯m). Combine with Camelot notation below."
-          onUpdateField={updateField}
-        />
-        <ConfigToggle
-          field="camelot"
-          label="Camelot notation"
-          hint="Show the wheel code (12B) and colour the badge."
-          onUpdateField={updateField}
-        />
-        <ChoiceRow
-          label="Key badge style"
-          hint="How much colour the key badge carries."
-          value={CONFIG.chipStyle}
-          options={CHIP_STYLE_OPTIONS}
-          onSelect={(next) => updateField('chipStyle', next)}
-        />
-        <ConfigToggle
-          field="keyConfidence"
-          label="Mark uncertain keys"
-          hint="Add a ? to a key badge when Spotify's two analyses disagree about the key."
-          onUpdateField={updateField}
-        />
-        <ConfigToggle
-          field="bpm"
-          label="BPM"
-          hint="Tempo in beats per minute."
-          onUpdateField={updateField}
-        />
-        <ChoiceRow
-          label="BPM filter window"
-          hint="Default pitch tolerance when clicking a key badge (Shift+click always filters key only)."
-          value={CONFIG.pitchWindow}
-          options={PITCH_WINDOW_OPTIONS}
-          onSelect={(next) => updateField('pitchWindow', next)}
-        />
-
-        <Section title="Layout & Surfaces" />
-        <ConfigToggle
-          field="playlist"
-          label="Show Diaton in playlists"
-          hint="Adds a column with key, BPM and the fields below."
-          onUpdateField={updateField}
-        />
-        <ConfigToggle
-          field="separateColumn"
-          label="Give Diaton its own column"
-          hint="Off docks the info at the end of the row instead."
-          disabled={!CONFIG.playlist}
-          onUpdateField={updateField}
-        />
-        <WidthRow
-          value={CONFIG.columnWidth}
-          disabled={!CONFIG.playlist || !CONFIG.separateColumn}
-          onCommitted={() => setRevision((n) => n + 1)}
-        />
-        <ConfigToggle
-          field="hideWithMixing"
-          label="Hide duplicate BPM in Spotify Mix view"
-          hint="When Spotify shows its own BPM and Key columns, Diaton hides BPM and narrows to the key badge and scale popover."
-          onUpdateField={updateField}
-        />
-        <ConfigToggle
-          field="nowPlaying"
-          label="Show in Now Playing"
-          hint="Key, BPM, and Next Up fit beside the current track."
-          onUpdateField={updateField}
-        />
-        <ConfigToggle
-          field="nowPlayingLeft"
-          label="Now Playing on the left"
-          hint="Places the info before the track details."
-          disabled={!CONFIG.nowPlaying}
-          onUpdateField={updateField}
-        />
-        <ConfigToggle
-          field="recommendations"
-          label="Show in recommendations"
-          hint="Rows at the bottom of a playlist."
-          onUpdateField={updateField}
-        />
-        <ConfigToggle
-          field="keyPopover"
-          label="Scale popover"
-          hint="Hover or focus a key badge to see its scale, relative key and harmonic neighbours."
-          onUpdateField={updateField}
-        />
-        <ConfigToggle
-          field="previewAtDrop"
-          label="Preview tracks from the drop"
-          hint="Set Builder and Set Planner jump ~35% into a track to skip drum intros (Shift+click Preview for 0:00)."
-          onUpdateField={updateField}
-        />
-
-        <Section title="Extra Row Fields" />
-        {EXTRA_ROW_FIELDS.map(([label, hint, field]) => (
+          <Section title="Key & Tempo" />
           <ConfigToggle
-            key={field}
-            field={field}
-            label={label}
-            hint={hint}
+            field="key"
+            label="Key"
+            hint="Written musical key (e.g. F♯m). Combine with Camelot notation below."
             onUpdateField={updateField}
           />
-        ))}
+          <ConfigToggle
+            field="camelot"
+            label="Camelot notation"
+            hint="Show the wheel code (12B) and colour the badge."
+            onUpdateField={updateField}
+          />
+          <ChoiceRow
+            label="Key badge style"
+            hint="How much colour the key badge carries."
+            value={CONFIG.chipStyle}
+            options={CHIP_STYLE_OPTIONS}
+            onSelect={(next) => updateField('chipStyle', next)}
+          />
+          <ConfigToggle
+            field="keyConfidence"
+            label="Mark uncertain keys"
+            hint="Add a ? to a key badge when Spotify's two analyses disagree about the key."
+            onUpdateField={updateField}
+          />
+          <ConfigToggle
+            field="bpm"
+            label="BPM"
+            hint="Tempo in beats per minute."
+            onUpdateField={updateField}
+          />
+          <ChoiceRow
+            label="BPM filter window"
+            hint="Default pitch tolerance when clicking a key badge (Shift+click always filters key only)."
+            value={CONFIG.pitchWindow}
+            options={PITCH_WINDOW_OPTIONS}
+            onSelect={(next) => updateField('pitchWindow', next)}
+          />
 
-        <details
-          className="crate-details"
-          open={moreOpen}
-          onToggle={(event) => setMoreOpen((event.currentTarget as HTMLDetailsElement).open)}
-        >
-          <summary className="crate-details__summary">
-            More audio features (deprecated by Spotify)
-          </summary>
-          {DEPRECATED_FIELDS.map(([label, hint, field]) => (
+          <Section title="Layout & Surfaces" />
+          <ConfigToggle
+            field="playlist"
+            label="Show Diaton in playlists"
+            hint="Adds a column with key, BPM and the fields below."
+            onUpdateField={updateField}
+          />
+          <ConfigToggle
+            field="separateColumn"
+            label="Give Diaton its own column"
+            hint="Off docks the info at the end of the row instead."
+            disabled={!CONFIG.playlist}
+            onUpdateField={updateField}
+          />
+          <WidthRow
+            value={CONFIG.columnWidth}
+            disabled={!CONFIG.playlist || !CONFIG.separateColumn}
+            onCommitted={() => setRevision((n) => n + 1)}
+          />
+          <ConfigToggle
+            field="hideWithMixing"
+            label="Hide duplicate BPM in Spotify Mix view"
+            hint="When Spotify shows its own BPM and Key columns, Diaton hides BPM and narrows to the key badge and scale popover."
+            onUpdateField={updateField}
+          />
+          <ConfigToggle
+            field="nowPlaying"
+            label="Show in Now Playing"
+            hint="Key, BPM, and Next Up fit beside the current track."
+            onUpdateField={updateField}
+          />
+          <ConfigToggle
+            field="nowPlayingLeft"
+            label="Now Playing on the left"
+            hint="Places the info before the track details."
+            disabled={!CONFIG.nowPlaying}
+            onUpdateField={updateField}
+          />
+          <ConfigToggle
+            field="recommendations"
+            label="Show in recommendations"
+            hint="Rows at the bottom of a playlist."
+            onUpdateField={updateField}
+          />
+          <ConfigToggle
+            field="keyPopover"
+            label="Scale popover"
+            hint="Hover or focus a key badge to see its scale, relative key and harmonic neighbours."
+            onUpdateField={updateField}
+          />
+          <ConfigToggle
+            field="previewAtDrop"
+            label="Preview tracks from the drop"
+            hint="Set Builder and Set Planner jump ~35% into a track to skip drum intros (Shift+click Preview for 0:00)."
+            onUpdateField={updateField}
+          />
+
+          <Section title="Extra Row Fields" />
+          {EXTRA_ROW_FIELDS.map(([label, hint, field]) => (
             <ConfigToggle
               key={field}
               field={field}
@@ -447,44 +430,63 @@ export function SettingsDialog({ initialSection = null }: { initialSection?: str
               onUpdateField={updateField}
             />
           ))}
-        </details>
-      </div>
 
-      <div
-        id="crate-panel-downloads"
-        className="crate-tab-panel"
-        role="tabpanel"
-        aria-labelledby="crate-tab-downloads"
-        hidden={activeTab !== 'downloads'}
-      >
-        {downloadsVisited ? <DownloadsTab config={CONFIG} onUpdateField={updateField} /> : null}
-      </div>
+          <details
+            className="crate-details"
+            open={moreOpen}
+            onToggle={(event) => setMoreOpen((event.currentTarget as HTMLDetailsElement).open)}
+          >
+            <summary className="crate-details__summary">
+              More audio features (deprecated by Spotify)
+            </summary>
+            {DEPRECATED_FIELDS.map(([label, hint, field]) => (
+              <ConfigToggle
+                key={field}
+                field={field}
+                label={label}
+                hint={hint}
+                onUpdateField={updateField}
+              />
+            ))}
+          </details>
+        </div>
 
-      <div
-        id="crate-panel-status"
-        className="crate-tab-panel"
-        role="tabpanel"
-        aria-labelledby="crate-tab-status"
-        hidden={activeTab !== 'status'}
-      >
-        <Section title="Status" />
-        <HealthBlock
-          columnOff={!CONFIG.playlist}
-          refreshSignal={statusRefresh}
-          onLinesChange={setLines}
-        />
+        <div
+          id="crate-panel-downloads"
+          className="crate-tab-panel"
+          role="tabpanel"
+          aria-labelledby="crate-tab-downloads"
+          hidden={activeTab !== 'downloads'}
+        >
+          <DownloadsTab config={CONFIG} onUpdateField={updateField} />
+        </div>
 
-        <Section title="Maintenance" />
-        <ActionRow
-          label="Cached track data"
-          hint="Clears stored key/BPM data so it is fetched again."
-          buttonLabel="Clear"
-          onClick={async () => {
-            await clearAllCache();
-            Spicetify.showNotification('Diaton cache cleared');
-          }}
-        />
-        <ResetRow />
+        <div
+          id="crate-panel-status"
+          className="crate-tab-panel"
+          role="tabpanel"
+          aria-labelledby="crate-tab-status"
+          hidden={activeTab !== 'status'}
+        >
+          <Section title="Status" />
+          <HealthBlock
+            columnOff={!CONFIG.playlist}
+            refreshSignal={statusRefresh}
+            onLinesChange={setLines}
+          />
+
+          <Section title="Maintenance" />
+          <ActionRow
+            label="Cached track data"
+            hint="Clears stored key/BPM data so it is fetched again."
+            buttonLabel="Clear"
+            onClick={async () => {
+              await clearAllCache();
+              Spicetify.showNotification('Diaton cache cleared');
+            }}
+          />
+          <ResetRow />
+        </div>
       </div>
     </div>
   );

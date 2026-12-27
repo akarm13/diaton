@@ -229,7 +229,6 @@
 .crate-segmented__item[aria-checked='true'] {
   background: var(--crate-text);
   color: var(--crate-ink-on-text);
-  font-weight: var(--crate-fw-bold);
 }
 .crate-segmented__item:focus-visible {
   outline: 2px solid var(--crate-text);

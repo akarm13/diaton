@@ -201,7 +201,9 @@ function RecentDownloads({
 
   return (
     <div className="crate-downloads">
-      {state.phase === 'loading' ? <p className="crate-row__hint">Loading…</p> : null}
+      {state.phase === 'loading' && state.jobs.length === 0 ? (
+        <p className="crate-row__hint">Loading…</p>
+      ) : null}
       {state.phase === 'error' ? (
         <p className="crate-row__hint crate-status--err">
           {`Could not list downloads: ${state.error}`}
@@ -210,7 +212,7 @@ function RecentDownloads({
       {state.phase === 'ready' && state.jobs.length === 0 ? (
         <p className="crate-row__hint">Nothing downloaded yet.</p>
       ) : null}
-      {state.phase === 'ready'
+      {state.jobs.length > 0 && state.phase !== 'error'
         ? state.jobs
             .slice(0, 8)
             .map((job, idx) => (
@@ -513,22 +515,32 @@ function SetupChecklist({
   token: string;
   onHelperReady: () => void;
 }) {
-  const { useEffect, useState } = getReact();
+  const { useEffect, useRef, useState } = getReact();
   const [status, setStatus] = useState<any>(null);
   const [checking, setChecking] = useState(true);
   const [checkError, setCheckError] = useState<string | null>(null);
   const [checkCount, setCheckCount] = useState(0);
+  const readyAnnouncedForRef = useRef<string>('');
+
+  useEffect(() => {
+    setStatus(null);
+    readyAnnouncedForRef.current = '';
+  }, [endpoint, token]);
 
   useEffect(() => {
     let cancelled = false;
     setChecking(true);
     setCheckError(null);
+    const readyKey = `${endpoint}\u0000${token}\u0000${checkCount}`;
     helperStatus()
       .then((next) => {
         if (cancelled) return;
         setStatus(next);
         setChecking(false);
-        if (next.ready) onHelperReady();
+        if (next.ready && readyAnnouncedForRef.current !== readyKey) {
+          readyAnnouncedForRef.current = readyKey;
+          onHelperReady();
+        }
       })
       .catch((error: any) => {
         if (!cancelled) {
@@ -543,9 +555,9 @@ function SetupChecklist({
 
   const refresh = () => setCheckCount((n) => n + 1);
 
-  if (checking) {
+  if (checking && !status && !checkError) {
     return (
-      <div className="crate-setup" role="status">
+      <div className="crate-setup crate-setup--loading" role="status">
         <p className="crate-row__hint">Checking the download helper…</p>
       </div>
     );
@@ -629,7 +641,12 @@ function SetupChecklist({
         </div>
       ) : null}
       <div className="crate-setup__actions">
-        <button type="button" className="crate-btn crate-btn--ghost" onClick={refresh}>
+        <button
+          type="button"
+          className="crate-btn crate-btn--ghost"
+          disabled={checking}
+          onClick={refresh}
+        >
           Check again
         </button>
         <ExternalLink label="Setup guide" href={HELPER_GUIDE_URL} />

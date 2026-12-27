@@ -226,7 +226,7 @@ export function SelectRow({
   }, [optionsSig, value]);
 
   return (
-    <RowShell label={label} hint={activeHint} controlId={id}>
+    <RowShell label={label} hint={activeHint} controlId={id} className="crate-select-row">
       <div ref={hostRef} style={{ minWidth: '210px' }} />
     </RowShell>
   );

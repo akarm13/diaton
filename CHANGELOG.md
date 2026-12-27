@@ -1,5 +1,13 @@
 # Changelog
 
+## v2.3.1
+
+### Zero-shift Settings modal & pill layout stability
+
+- Locked Diaton's Settings modal frame inside Spicetify's `generic-modal` (`600px × 680px` viewport-clamped container), pinned the tab bar above a dedicated scrollable `.crate-settings-body` with `scrollbar-gutter: stable`, and pre-warmed `Downloads` status on modal open so switching between `Display & Fields`, `Downloads`, and `Status & Reset` never resizes, re-centers, or shifts horizontally.
+- Kept pill `font-weight` constant across inactive and active states on Settings tabs, segmented radio controls, Set Builder/Planner filter pills, and Header Popover BPM presets so clicking pills never changes glyph width or reflows adjacent controls.
+- Stabilized `LivePreviewStrip`, `SelectRow` format hints, `HeaderFilterPanel` width, and in-place `Downloads` re-checks so toggling extra fields, switching formats, or refreshing jobs never collapses cards or jumps form rows.
+
 ## v2.3.0
 
 ### Live download progress bar, cover art, On disk badges & React Set Planner
