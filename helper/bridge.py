@@ -57,10 +57,13 @@ _THIS_DIR = str(Path(__file__).resolve().parent)
 if _THIS_DIR not in sys.path:
     sys.path.insert(0, _THIS_DIR)
 
+import decisions  # noqa: E402
 import matcher  # noqa: E402
+import recorder  # noqa: E402
+import rekordbox  # noqa: E402
 import tidal_auth  # noqa: E402
 
-HELPER_VERSION = "2.1.2"
+HELPER_VERSION = "2.2.0"
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1", "[::1]"}
 
 MUSIC_PY = os.environ.get("TIDDL_MUSIC_PY", os.environ.get("MUSIC_PY", "")).strip()
@@ -85,6 +88,8 @@ FILE_TTL_HOURS = float(os.environ.get("CRATE_BRIDGE_TTL_HOURS", "0") or "0")
 SOCKET_TIMEOUT = float(os.environ.get("CRATE_BRIDGE_SOCKET_TIMEOUT", "30") or "30")
 
 MAX_BODY_BYTES = 16 * 1024
+MAX_MATCH_BODY_BYTES = 512 * 1024
+MAX_XML_BODY_BYTES = 2 * 1024 * 1024
 CHUNK = 64 * 1024
 SIGNING_DOMAIN = b"crate-bridge-file-v1"
 
@@ -274,6 +279,15 @@ class JobStore:
             )
             self._conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status)"
+            )
+            self._conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS track_profiles (
+                    track_key TEXT PRIMARY KEY,
+                    profile_json TEXT NOT NULL,
+                    updated_at REAL NOT NULL
+                )
+                """
             )
             self._conn.commit()
 
@@ -523,6 +537,31 @@ class JobStore:
             self._conn.commit()
             return cursor.rowcount
 
+    def get_profile(self, track_key: str) -> dict[str, Any] | None:
+        if not track_key:
+            return None
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT profile_json FROM track_profiles WHERE track_key = ?", (track_key,)
+            ).fetchone()
+            return self._loads(row["profile_json"]) if row is not None else None
+
+    def set_profile(self, track_key: str, profile: dict[str, Any]) -> None:
+        if not track_key or not isinstance(profile, dict):
+            return
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO track_profiles (track_key, profile_json, updated_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(track_key) DO UPDATE SET
+                    profile_json = excluded.profile_json,
+                    updated_at = excluded.updated_at
+                """,
+                (track_key, self._dumps(profile), now()),
+            )
+            self._conn.commit()
+
 
 @dataclasses.dataclass
 class BridgeConfig:
@@ -556,10 +595,12 @@ class BridgeApp:
         start_worker: bool = True,
         login_fn: Callable[[], dict[str, str]] | None = None,
         reveal_fn: Callable[[Path], bool] | None = None,
+        auto_profile: bool | None = None,
     ) -> None:
         self.config = config
         self.login_fn = login_fn or tidal_auth.LoginRunner(find_tiddl=matcher.find_tiddl).start
         self.reveal_fn = reveal_fn or reveal_in_file_manager
+        self._auto_profile = (processor is None) if auto_profile is None else bool(auto_profile)
         self.config.download_root = Path(self.config.download_root).resolve()
         self.config.download_root.mkdir(parents=True, exist_ok=True)
         self.config.db_path = Path(self.config.db_path).resolve()
@@ -597,6 +638,12 @@ class BridgeApp:
         payload["download_url"] = self.signed_file_url(job["id"]) if job.get("file") else None
         # In local mode the file is already in the user's folder; the extension only reports it.
         payload["saved_locally"] = bool(self.config.local and job.get("file"))
+        if job.get("file"):
+            profile = self.store.get_profile(str(job.get("file"))) or self.store.get_profile(
+                str(job.get("url") or "")
+            )
+            if profile is not None:
+                payload["profile"] = profile
         return payload
 
     def file_for_path(self, raw_file: str | None) -> Path | None:
@@ -630,6 +677,9 @@ class BridgeApp:
             "ffmpeg_available": bool(caps.get("ffmpeg_available", False)),
             "ffprobe_available": bool(caps.get("ffprobe_available", False)),
             "mutagen_available": bool(caps.get("mutagen_available", False)),
+            "rekordbox_available": bool(rekordbox.pyrekordbox_available()),
+            "decisions_available": bool(decisions.is_configured()),
+            "recorder_available": bool(recorder.recorder_available()),
             "formats": list(matcher.SUPPORTED_FORMATS),
             "download_root": str(self.config.download_root),
             "public_url": self.config.public_url or None,
@@ -685,6 +735,22 @@ class BridgeApp:
             error=result.get("error"),
             finished=now(),
         )
+        # Optional post-download audio profiling via Gemini Decision 1 (never fails the job).
+        if (
+            self._auto_profile
+            and result.get("status") in {"downloaded", "exists"}
+            and result.get("file")
+            and decisions.is_configured()
+            and os.environ.get("DIATON_AUTO_PROFILE", "1").strip() != "0"
+        ):
+            try:
+                cached = self.store.get_profile(str(result["file"]))
+                if cached is None:
+                    profile = decisions.profile_audio(result["file"], job.get("metadata"))
+                    self.store.set_profile(str(result["file"]), profile)
+                    self.store.set_profile(str(job["url"]), profile)
+            except Exception as exc:
+                sys.stderr.write(f"decisions auto-profile skipped for {job_id}: {exc}\n")
         self.store.prune_finished_jobs(self.config.job_ttl_seconds)
         if self.config.max_disk_gb > 0 or self.config.file_ttl_hours > 0:
             prune_download_root(
@@ -916,6 +982,34 @@ def make_handler(app: BridgeApp) -> type[BaseHTTPRequestHandler]:
             finally:
                 handle.close()
 
+        def _read_json_body(self, max_bytes: int = MAX_BODY_BYTES) -> dict[str, Any] | None:
+            raw_length = self.headers.get("Content-Length")
+            if raw_length is None:
+                self.reply(400, {"error": "missing Content-Length"})
+                return None
+            try:
+                length = int(raw_length.strip())
+            except ValueError:
+                self.reply(400, {"error": "invalid Content-Length"})
+                return None
+            if length <= 0:
+                self.reply(400, {"error": "empty body"})
+                return None
+            if length > max_bytes:
+                self.reply(413, {"error": "request body too large"})
+                return None
+            try:
+                raw_body = self.rfile.read(length)
+                self._body_read = True
+                body = json.loads(raw_body)
+            except (json.JSONDecodeError, UnicodeDecodeError, OSError):
+                self.reply(400, {"error": "invalid json"})
+                return None
+            if not isinstance(body, dict):
+                self.reply(400, {"error": "json body must be an object"})
+                return None
+            return body
+
         def _match_file_route(self, path: str) -> str | None:
             match = re.fullmatch(r"/(?:files/([0-9a-f]{32})|jobs/([0-9a-f]{32})/file)", path)
             if not match:
@@ -975,6 +1069,15 @@ def make_handler(app: BridgeApp) -> type[BaseHTTPRequestHandler]:
                 self.reply(200, app.health_payload())
                 return
 
+            if parsed.path == "/rekordbox/status":
+                refresh = query.get("refresh", ["0"])[0] in {"1", "true", "yes"}
+                self.reply(200, rekordbox.status(app.config.download_root, refresh=refresh))
+                return
+
+            if parsed.path == "/record/status":
+                self.reply(200, recorder.get_recorder(app.config.download_root).status())
+                return
+
             match = re.fullmatch(r"/jobs/([0-9a-f]{32})", parsed.path)
             if match:
                 job = app.store.get(match.group(1))
@@ -1021,6 +1124,153 @@ def make_handler(app: BridgeApp) -> type[BaseHTTPRequestHandler]:
                 app.enqueue(job["id"])
                 self.log_message("retried %s for %s", job["id"], job["url"])
                 self.reply(202, app.public_job(job))
+                return
+
+            if parsed.path == "/rekordbox/match":
+                body = self._read_json_body(max_bytes=MAX_MATCH_BODY_BYTES)
+                if body is None:
+                    return
+                tracks = body.get("tracks")
+                if not isinstance(tracks, list):
+                    self.reply(400, {"error": "tracks must be a list"})
+                    return
+                matches = rekordbox.match_tracks(tracks, app.config.download_root)
+                self.reply(200, {"matches": matches})
+                return
+
+            if parsed.path == "/rekordbox/xml":
+                body = self._read_json_body(max_bytes=MAX_XML_BODY_BYTES)
+                if body is None:
+                    return
+                xml_text = body.get("xml")
+                if not isinstance(xml_text, str) or not xml_text.strip():
+                    self.reply(400, {"error": "xml must be a non-empty string"})
+                    return
+                target_path = rekordbox.default_xml_path(app.config.download_root)
+                try:
+                    written = rekordbox.write_xml(xml_text, target_path)
+                except ValueError as exc:
+                    self.reply(400, {"error": str(exc)})
+                    return
+                except OSError as exc:
+                    self.reply(500, {"error": f"failed to write XML: {exc}"})
+                    return
+                self.reply(200, written)
+                return
+
+            if parsed.path == "/decisions/profile":
+                if not decisions.is_configured():
+                    self.reply(503, {"error": "GEMINI_API_KEY is not configured"})
+                    return
+                body = self._read_json_body(max_bytes=MAX_BODY_BYTES)
+                if body is None:
+                    return
+                raw_path = str(body.get("path") or "").strip()
+                job_id = str(body.get("job_id") or "").strip()
+                target_file: Path | None = None
+                cache_key = ""
+                if job_id:
+                    target_file = app.file_for(job_id)
+                    cache_key = str(target_file) if target_file else ""
+                elif raw_path:
+                    target_file = app.file_for_path(raw_path)
+                    if target_file is None:
+                        cand_path = Path(raw_path)
+                        if cand_path.is_file():
+                            target_file = cand_path
+                    cache_key = str(target_file) if target_file else ""
+                if target_file is None:
+                    self.reply(404, {"error": "audio file not found"})
+                    return
+                cached = app.store.get_profile(cache_key)
+                if cached is not None and not body.get("force"):
+                    self.reply(200, {"profile": cached, "cached": True})
+                    return
+                try:
+                    profile = decisions.profile_audio(target_file, body.get("metadata"))
+                except Exception as exc:
+                    self.reply(502, {"error": f"profiling failed: {exc}"})
+                    return
+                app.store.set_profile(cache_key, profile)
+                self.reply(200, {"profile": profile, "cached": False})
+                return
+
+            if parsed.path == "/decisions/rerank":
+                if not decisions.is_configured():
+                    self.reply(503, {"error": "GEMINI_API_KEY is not configured"})
+                    return
+                body = self._read_json_body(max_bytes=MAX_MATCH_BODY_BYTES)
+                if body is None:
+                    return
+                anchor = body.get("anchor")
+                candidates = body.get("candidates")
+                if not isinstance(anchor, dict) or not isinstance(candidates, list):
+                    self.reply(400, {"error": "anchor object and candidates list required"})
+                    return
+                try:
+                    scores = decisions.rerank_transitions(anchor, candidates)
+                except Exception as exc:
+                    self.reply(502, {"error": f"rerank failed: {exc}"})
+                    return
+                self.reply(200, {"scores": scores})
+                return
+
+            if parsed.path == "/record/start":
+                if not app.config.local:
+                    self.reply(404, {"error": "only the local helper can record transitions"})
+                    return
+                body = self._read_json_body(max_bytes=MAX_BODY_BYTES)
+                if body is None:
+                    return
+                try:
+                    res = recorder.get_recorder(app.config.download_root).start(body)
+                except RuntimeError as exc:
+                    self.reply(409, {"error": str(exc)})
+                    return
+                except Exception as exc:
+                    self.reply(500, {"error": f"could not start recording: {exc}"})
+                    return
+                self.reply(200, res)
+                return
+
+            if parsed.path == "/record/stop":
+                if not app.config.local:
+                    self.reply(404, {"error": "only the local helper can record transitions"})
+                    return
+                body = self._read_json_body(max_bytes=MAX_BODY_BYTES)
+                if body is None:
+                    return
+                try:
+                    res = recorder.get_recorder(app.config.download_root).stop(body)
+                except RuntimeError as exc:
+                    self.reply(409, {"error": str(exc)})
+                    return
+                except Exception as exc:
+                    self.reply(500, {"error": f"could not finalize recording: {exc}"})
+                    return
+                self.reply(200, res)
+                return
+
+            if parsed.path == "/record/reveal":
+                if not app.config.local:
+                    self.reply(404, {"error": "only the local helper can open folders"})
+                    return
+                body = self._read_json_body(max_bytes=MAX_BODY_BYTES)
+                if body is None:
+                    return
+                raw_file = str(body.get("file") or "").strip()
+                if not raw_file:
+                    raw_file = str(recorder.get_recorder(app.config.download_root).status().get("last_file") or "")
+                try:
+                    target = Path(raw_file).resolve()
+                    target.relative_to(recorder.clips_dir(app.config.download_root))
+                except (OSError, ValueError):
+                    self.reply(404, {"error": "clip not found"})
+                    return
+                if not target.is_file():
+                    self.reply(404, {"error": "clip not found"})
+                    return
+                self.reply(200, {"revealed": bool(app.reveal_fn(target))})
                 return
 
             if parsed.path != "/jobs":

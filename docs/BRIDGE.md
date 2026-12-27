@@ -76,7 +76,7 @@ Run the bridge under a dedicated unprivileged user (`crate-bridge`) with systemd
 # 1. Create service user and directories, and copy the bridge's three modules
 sudo useradd --system --home-dir /var/lib/crate-bridge --create-home --shell /usr/sbin/nologin crate-bridge
 sudo mkdir -p /opt/crate /var/lib/crate-bridge/downloads
-sudo cp helper/bridge.py helper/matcher.py helper/tidal_auth.py /opt/crate/
+sudo cp helper/bridge.py helper/matcher.py helper/tidal_auth.py helper/rekordbox.py helper/decisions.py helper/recorder.py helper/story_design.py /opt/crate/
 sudo chown -R crate-bridge:crate-bridge /var/lib/crate-bridge
 
 # 2. Install runtime tools (tiddl, mutagen, ffmpeg) into a virtualenv the unit runs from
@@ -159,7 +159,7 @@ tagged `v<version>`), then rebuild or copy, and restart:
 
 ```sh
 cd diaton
-git fetch --tags && git checkout v2.1.2   # the version Diaton asks for
+git fetch --tags && git checkout v2.2.0   # the version Diaton asks for
 
 # Docker (option A): rebuild, then start it again with the same `docker run` as before
 cd helper && docker build -t crate-bridge .
@@ -167,7 +167,7 @@ docker rm -f crate-bridge
 # ...the `docker run -d --name crate-bridge ...` command from option A
 
 # systemd (option B): copy the three modules again, then restart
-sudo cp helper/bridge.py helper/matcher.py helper/tidal_auth.py /opt/crate/
+sudo cp helper/bridge.py helper/matcher.py helper/tidal_auth.py helper/rekordbox.py helper/decisions.py helper/recorder.py helper/story_design.py /opt/crate/
 sudo systemctl restart diaton-bridge
 
 # Either way: "version" should now be the one you checked out

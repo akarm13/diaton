@@ -4,8 +4,8 @@ import { syncSpotifyTypography } from '../ui/tokens.ts';
 import { el } from '../utils/dom.ts';
 
 const DRAWER_WIDTH_KEY = 'crate-drawer-width';
-const DEFAULT_DRAWER_WIDTH = 480;
-const MIN_DRAWER_WIDTH = 380;
+const DEFAULT_DRAWER_WIDTH = 500;
+const MIN_DRAWER_WIDTH = 400;
 const MAX_DRAWER_WIDTH = 760;
 const KEYBOARD_RESIZE_STEP = 20;
 
@@ -48,9 +48,12 @@ function syncDrawerViewportBounds(root: HTMLElement) {
         bottom = Math.round(rect.height);
       }
     }
-    root.style.setProperty('--crate-drawer-top', `${top}px`);
-    root.style.setProperty('--crate-drawer-bottom', `${bottom}px`);
-    root.classList?.toggle?.('crate-drawer--docked', top > 0 || bottom > 0);
+    const docked = top > 0 || bottom > 0;
+    const effectiveTop = docked && top === 0 ? 8 : top;
+    const effectiveBottom = docked && bottom > 0 ? bottom + 8 : bottom;
+    root.style.setProperty('--crate-drawer-top', `${effectiveTop}px`);
+    root.style.setProperty('--crate-drawer-bottom', `${effectiveBottom}px`);
+    root.classList?.toggle?.('crate-drawer--docked', docked);
   } catch {
     // Ignore in minimal DOM shims.
   }

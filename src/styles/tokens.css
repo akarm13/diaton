@@ -14,11 +14,13 @@
     )
   );
   --crate-font-title: var(--encore-title-font-stack, 'SpotifyMixUITitle', var(--crate-font));
-  --crate-fs-micro: 11px;
+  --crate-fs-micro: 12px;
   --crate-fs-small: 12px;
-  --crate-fs-body: 13px;
-  --crate-fs-label: 14px;
-  --crate-fs-title: 18px;
+  --crate-fs-sub: 13px;
+  --crate-fs-body: 14px;
+  --crate-fs-label: 15px;
+  --crate-fs-lead: 16px;
+  --crate-fs-title: 20px;
   --crate-fw-regular: 400;
   --crate-fw-medium: 500;
   --crate-fw-bold: 700;
@@ -65,15 +67,16 @@
   --crate-chip-h-sm: 18px;
   --crate-chip-min-w: 28px;
   /* Fits the widest compact label ("12A", "C♯m") so badges in a list share one width. */
-  --crate-chip-code-w: 42px;
+  --crate-chip-code-w: 44px;
   --crate-chip-px: 6px;
-  --crate-btn-h: 32px;
-  --crate-btn-h-sm: 28px;
-  --crate-row-h: 44px;
-  --crate-row-h-lg: 48px;
-  --crate-popover-min-w: 232px;
-  --crate-popover-max-w: 288px;
-  --crate-drawer-width: 480px;
+  --crate-control-h: 36px;
+  --crate-btn-h: 34px;
+  --crate-btn-h-sm: 30px;
+  --crate-row-h: 48px;
+  --crate-row-h-lg: 54px;
+  --crate-popover-min-w: 236px;
+  --crate-popover-max-w: 296px;
+  --crate-drawer-width: 500px;
   --crate-drawer-top: 0px;
   --crate-drawer-bottom: 0px;
   --crate-pill-bottom: 96px;

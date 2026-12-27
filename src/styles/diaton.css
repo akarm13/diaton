@@ -162,7 +162,7 @@
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: var(--crate-fs-label);
+  font-size: var(--crate-fs-body);
   font-weight: var(--crate-fw-regular);
   font-variant-numeric: tabular-nums;
   color: var(--crate-muted);
@@ -264,7 +264,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   padding-inline-start: var(--crate-s2);
-  font-size: var(--crate-fs-body);
+  font-size: var(--crate-fs-sub);
   font-weight: var(--crate-fw-regular);
   line-height: 1;
   color: var(--crate-muted);
@@ -286,7 +286,7 @@
   overflow: hidden;
   padding-inline-start: var(--crate-s2);
   font-family: var(--crate-font);
-  font-size: var(--crate-fs-body);
+  font-size: var(--crate-fs-sub);
   font-weight: var(--crate-fw-medium);
   font-variant-numeric: tabular-nums;
   line-height: 1;
@@ -531,7 +531,7 @@
   line-height: 1.25;
 }
 .crate-popover__move-name {
-  font-size: var(--crate-fs-body);
+  font-size: var(--crate-fs-sub);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -621,26 +621,26 @@
   top: 0;
   z-index: 3;
   display: flex;
-  gap: 2px;
-  padding: 4px;
-  margin-bottom: var(--crate-s4);
-  border-radius: var(--crate-r-md);
+  flex-wrap: wrap;
+  gap: var(--crate-s2);
+  padding: var(--crate-s1) 0 var(--crate-s3);
+  margin-bottom: var(--crate-s3);
   background-color: var(--crate-surface);
-  background-image: linear-gradient(var(--crate-surface-segmented), var(--crate-surface-segmented));
+  border-bottom: 1px solid var(--crate-border);
   font-family: var(--crate-font);
 }
 .crate-tab {
-  flex: 1 1 0;
+  flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: var(--crate-s1);
+  gap: var(--crate-s2);
   min-height: var(--crate-btn-h);
-  padding: 0 var(--crate-s3);
+  padding: 0 var(--crate-s4);
   border: 0;
-  border-radius: var(--crate-r-sm);
-  background: transparent;
-  color: var(--crate-muted);
+  border-radius: var(--crate-r-pill);
+  background: var(--crate-surface-field);
+  color: var(--crate-text);
   font-family: var(--crate-font);
   font-size: var(--crate-fs-body);
   font-weight: var(--crate-fw-medium);
@@ -651,6 +651,7 @@
     color var(--crate-dur) var(--crate-ease);
 }
 .crate-tab:hover {
+  background: var(--crate-hover-strong);
   color: var(--crate-text);
 }
 .crate-tab[aria-selected='true'] {
@@ -679,24 +680,25 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--crate-s3);
-  padding: var(--crate-s3);
-  margin-bottom: var(--crate-s3);
-  border: 1px solid var(--crate-border);
-  border-radius: var(--crate-r-md);
+  gap: var(--crate-s4);
+  padding: var(--crate-s4);
+  margin-bottom: var(--crate-s4);
+  border: 0;
+  border-radius: var(--crate-r-lg);
   background: var(--crate-surface-sunken);
   font-family: var(--crate-font);
 }
 .crate-preview__track {
   display: flex;
   flex-direction: column;
+  gap: 2px;
   min-width: 0;
-  line-height: 1.3;
+  line-height: 1.35;
 }
 .crate-preview__title {
   color: var(--crate-text);
-  font-size: var(--crate-fs-label);
-  font-weight: var(--crate-fw-medium);
+  font-size: var(--crate-fs-lead);
+  font-weight: var(--crate-fw-bold);
 }
 .crate-preview__artist {
   color: var(--crate-muted);
@@ -731,19 +733,20 @@
 /* --- settings disclosures, status & recent downloads ------------------------ */
 
 .crate-details {
-  border-bottom: 1px solid var(--crate-border);
+  margin-top: var(--crate-s3);
+  border-top: 1px solid var(--crate-border);
 }
 .crate-details__summary {
   display: flex;
   align-items: center;
   justify-content: space-between;
   min-height: var(--crate-row-h);
-  padding: var(--crate-s2) 0;
+  padding: var(--crate-s3) 0;
   cursor: pointer;
-  color: var(--crate-muted);
+  color: var(--crate-text);
   font-family: var(--crate-font);
   font-size: var(--crate-fs-label);
-  font-weight: var(--crate-fw-medium);
+  font-weight: var(--crate-fw-bold);
   list-style: none;
 }
 .crate-details__summary::-webkit-details-marker {
@@ -780,20 +783,17 @@
 .crate-downloads {
   margin-top: var(--crate-s3);
   border-top: 1px solid var(--crate-border);
-  padding-top: var(--crate-s2);
+  padding-top: var(--crate-s3);
 }
 .crate-download {
   display: flex;
   align-items: center;
-  gap: var(--crate-s2);
+  gap: var(--crate-s3);
   min-height: var(--crate-row-h);
-  padding: var(--crate-s1) 0;
-  border-bottom: 1px solid var(--crate-border);
+  padding: 6px 0;
+  border-bottom: 0;
   font-family: var(--crate-font);
   font-size: var(--crate-fs-body);
-}
-.crate-download:last-child {
-  border-bottom: 0;
 }
 .crate-download__name {
   flex: 1 1 auto;
@@ -802,10 +802,12 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--crate-text);
+  font-weight: var(--crate-fw-medium);
 }
 .crate-download__status {
   flex: 0 0 auto;
   color: var(--crate-muted);
+  font-size: var(--crate-fs-sub);
   text-transform: lowercase;
 }
 .crate-download__actions {
@@ -823,15 +825,16 @@
 /* --- download setup checklist --------------------------------------------- */
 
 .crate-setup {
-  margin-top: var(--crate-s2);
-  padding: var(--crate-s3);
-  border: 1px solid var(--crate-border);
-  border-radius: var(--crate-r-md);
+  margin-top: var(--crate-s1);
+  margin-bottom: var(--crate-s3);
+  padding: var(--crate-s4);
+  border: 0;
+  border-radius: var(--crate-r-lg);
   background: var(--crate-surface-sunken);
   font-family: var(--crate-font);
 }
 .crate-setup__title {
-  font-size: var(--crate-fs-label);
+  font-size: var(--crate-fs-lead);
   font-weight: var(--crate-fw-bold);
   color: var(--crate-text);
   margin-bottom: var(--crate-s2);
@@ -912,9 +915,9 @@
 /* Each line is a sentence that stands on its own; the mark and its colour only repeat it. */
 .crate-health {
   margin-top: var(--crate-s2);
-  padding: var(--crate-s3);
-  border: 1px solid var(--crate-border);
-  border-radius: var(--crate-r-md);
+  padding: var(--crate-s4);
+  border: 0;
+  border-radius: var(--crate-r-lg);
   background: var(--crate-surface-sunken);
   font-family: var(--crate-font);
 }
@@ -1055,11 +1058,13 @@
 }
 /* One width for every compact badge in a list, so the titles beside 8A and 12A line up. */
 .crate-drawer .crate-picker__title > .crate-chip {
+  height: 22px;
   min-width: var(--crate-chip-code-w);
+  font-size: var(--crate-fs-sub);
 }
 .crate-picker__meta {
   color: var(--crate-muted);
-  font-size: var(--crate-fs-body);
+  font-size: var(--crate-fs-sub);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -1072,7 +1077,7 @@
   right: 0;
   bottom: var(--crate-drawer-bottom, 0px);
   width: min(var(--crate-drawer-width), 92vw);
-  min-width: min(380px, 100vw);
+  min-width: min(400px, 100vw);
   z-index: var(--crate-z-drawer);
   display: flex;
   flex-direction: column;
@@ -1080,7 +1085,7 @@
   overflow-x: hidden;
   -webkit-app-region: no-drag;
   color-scheme: dark;
-  background: var(--crate-surface);
+  background: var(--crate-surface-sunken);
   color: var(--crate-text);
   border-left: 1px solid var(--crate-border);
   box-shadow: var(--crate-shadow-2);
@@ -1093,9 +1098,9 @@
     opacity var(--crate-dur) var(--crate-ease);
 }
 .crate-drawer--docked {
-  border-top: 1px solid var(--crate-border);
-  border-bottom: 1px solid var(--crate-border);
-  border-radius: var(--crate-r-md) 0 0 var(--crate-r-md);
+  right: var(--crate-s2);
+  border: 1px solid var(--crate-border);
+  border-radius: var(--crate-r-md);
 }
 .crate-drawer--resizing {
   transition: none;
@@ -1133,8 +1138,8 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--crate-s2);
-  padding: var(--crate-s3) var(--crate-s4);
+  gap: var(--crate-s3);
+  padding: var(--crate-s4) var(--crate-s5);
   border-bottom: 1px solid var(--crate-border);
   flex: 0 0 auto;
 }
@@ -1148,14 +1153,14 @@
   font-family: var(--crate-font-title);
   font-size: var(--crate-fs-title);
   font-weight: var(--crate-fw-bold);
-  letter-spacing: -0.015em;
+  letter-spacing: -0.02em;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .crate-drawer__heading .crate-picker__hint {
-  margin: 2px 0 0;
-  font-size: var(--crate-fs-small);
+  margin: 3px 0 0;
+  font-size: var(--crate-fs-sub);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1164,15 +1169,15 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: var(--crate-btn-h-sm);
-  height: var(--crate-btn-h-sm);
+  width: var(--crate-btn-h);
+  height: var(--crate-btn-h);
   padding: 0;
   border: 0;
   border-radius: var(--crate-r-pill);
   background: transparent;
   color: var(--crate-muted);
   font-family: var(--crate-font);
-  font-size: var(--crate-fs-title);
+  font-size: 22px;
   line-height: 1;
   cursor: pointer;
   flex: 0 0 auto;
@@ -1205,16 +1210,16 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--crate-s2);
-  background: var(--crate-surface);
+  background: var(--crate-surface-sunken);
 }
 .crate-drawer__section {
   display: flex;
   flex-direction: column;
   gap: var(--crate-s2);
 }
-/* Set, direction and suggestions read as three parts, each with room above its label. */
+/* Set, direction and suggestions read as three parts, spaced evenly by .crate-drawer__body gap. */
 .crate-drawer__section + .crate-drawer__section {
-  margin-top: var(--crate-s3);
+  margin-top: 0;
 }
 /* A column of full-width rows, like the suggestions under it, so both lists share one edge. */
 .crate-drawer__trail {
@@ -1236,7 +1241,7 @@
   align-items: center;
   gap: var(--crate-s2);
 }
-/* Borderless tinted pills matching Spotify's Encore preset bar (Auto / Fade / Slam). */
+/* Borderless tinted pills matching Spotify's Encore filter chips (Playlists / Artists / Mix). */
 .crate-drawer__pill {
   display: inline-flex;
   align-items: center;
@@ -1244,11 +1249,11 @@
   min-height: var(--crate-btn-h);
   padding: 0 var(--crate-s3);
   border: 0;
-  border-radius: var(--crate-r-md);
+  border-radius: var(--crate-r-pill);
   background: var(--crate-surface-field);
   color: var(--crate-text);
   font-family: var(--crate-font);
-  font-size: var(--crate-fs-body);
+  font-size: var(--crate-fs-sub);
   font-weight: var(--crate-fw-medium);
   cursor: pointer;
   transition:
@@ -1277,22 +1282,24 @@
   justify-content: space-between;
   gap: var(--crate-s2);
 }
-/* Section labels: the drawer's three parts read as set, direction, suggestions. */
+/* Section labels: Spotify Encore sentence-case bold headers ("Your set", "Suggestions"). */
 .crate-drawer__label {
-  color: var(--crate-muted);
-  font-size: var(--crate-fs-micro);
+  color: var(--crate-text);
+  font-family: var(--crate-font-title);
+  font-size: var(--crate-fs-lead);
   font-weight: var(--crate-fw-bold);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  letter-spacing: -0.01em;
 }
 .crate-drawer__label-meta {
-  font-weight: var(--crate-fw-medium);
+  color: var(--crate-muted);
+  font-family: var(--crate-font);
+  font-size: var(--crate-fs-sub);
+  font-weight: var(--crate-fw-regular);
   letter-spacing: normal;
-  text-transform: none;
 }
 .crate-builder__source-tag {
   color: var(--crate-muted);
-  font-size: var(--crate-fs-micro);
+  font-size: var(--crate-fs-sub);
   font-weight: var(--crate-fw-medium);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1300,16 +1307,17 @@
 }
 .crate-btn--small {
   min-height: var(--crate-btn-h-sm);
-  padding: 0 var(--crate-s2);
-  font-size: var(--crate-fs-small);
+  padding: 0 var(--crate-s3);
+  font-size: var(--crate-fs-sub);
 }
 
 /* Title over artist, as Spotify's own rows show a track. */
 .crate-track {
   display: flex;
   flex-direction: column;
+  gap: 2px;
   min-width: 0;
-  line-height: 1.3;
+  line-height: 1.35;
 }
 .crate-track__title,
 .crate-track__sub {
@@ -1327,7 +1335,7 @@
   align-items: center;
   gap: var(--crate-s1);
   color: var(--crate-muted);
-  font-size: var(--crate-fs-small);
+  font-size: var(--crate-fs-sub);
 }
 .crate-track__artist {
   min-width: 0;
@@ -1374,19 +1382,22 @@
   flex: 0 0 auto;
   flex-direction: column;
   align-items: flex-end;
-  min-width: 54px;
+  gap: 2px;
+  min-width: 58px;
   font-variant-numeric: tabular-nums;
-  line-height: 1.3;
+  line-height: 1.35;
 }
 .crate-suggest__bpm {
   color: var(--crate-text);
-  font-size: var(--crate-fs-small);
+  font-size: var(--crate-fs-sub);
+  font-weight: var(--crate-fw-medium);
   white-space: nowrap;
 }
 .crate-suggest__pitch,
 .crate-suggest__pitch-inline {
   color: var(--crate-muted);
-  font-size: var(--crate-fs-small);
+  font-size: var(--crate-fs-sub);
+  font-weight: var(--crate-fw-regular);
 }
 .crate-suggest__substats {
   display: inline-flex;
@@ -1456,9 +1467,9 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--crate-s2);
-  min-height: var(--crate-row-h);
-  padding: var(--crate-s2);
+  gap: var(--crate-s3);
+  min-height: var(--crate-row-h-lg);
+  padding: var(--crate-s2) 10px;
   border: 0;
   border-radius: var(--crate-r-md);
   background: transparent;
@@ -1468,6 +1479,10 @@
   text-align: left;
   cursor: pointer;
   transition: background-color var(--crate-dur) var(--crate-ease);
+}
+.crate-drawer .crate-btn--icon {
+  width: 32px;
+  min-height: 32px;
 }
 .crate-drawer__row:hover {
   background: var(--crate-hover);
@@ -1631,14 +1646,14 @@
 .crate-builder__energy {
   flex: 0 0 auto;
   gap: 2px;
-  padding: 4px;
-  border-radius: var(--crate-r-md);
+  padding: 3px;
+  border-radius: var(--crate-r-pill);
   background: var(--crate-surface-segmented);
 }
 .crate-builder__energy .crate-drawer__pill {
   min-height: var(--crate-btn-h-sm);
-  padding: 0 var(--crate-s2);
-  border-radius: var(--crate-r-sm);
+  padding: 0 var(--crate-s3);
+  border-radius: var(--crate-r-pill);
   background: transparent;
   color: var(--crate-muted);
 }
@@ -1656,16 +1671,16 @@
   min-width: 0;
 }
 .crate-builder__filter {
-  flex: 0 1 190px;
-  min-width: 120px;
-  height: var(--crate-btn-h-sm);
-  padding: 0 var(--crate-s2);
-  border: 1px solid var(--crate-border-control);
-  border-radius: var(--crate-r-sm);
+  flex: 0 1 200px;
+  min-width: 132px;
+  height: var(--crate-btn-h);
+  padding: 0 var(--crate-s3);
+  border: 1px solid var(--crate-border-strong);
+  border-radius: var(--crate-r-pill);
   background: var(--crate-surface-field);
   color: var(--crate-text);
   font-family: var(--crate-font);
-  font-size: var(--crate-fs-small);
+  font-size: var(--crate-fs-sub);
   transition:
     border-color var(--crate-dur) var(--crate-ease),
     background-color var(--crate-dur) var(--crate-ease);
@@ -1732,19 +1747,19 @@
 }
 .crate-builder__pool-chip {
   min-height: var(--crate-btn-h-sm);
-  padding: 0 var(--crate-s2);
-  font-size: var(--crate-fs-small);
+  padding: 0 var(--crate-s3);
+  font-size: var(--crate-fs-sub);
 }
 .crate-builder__quick-filters {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--crate-s1);
+  gap: 5px;
 }
 .crate-builder__qpill {
-  min-height: var(--crate-btn-h-sm);
-  padding: 0 var(--crate-s2);
-  font-size: var(--crate-fs-small);
+  min-height: 28px;
+  padding: 0 10px;
+  font-size: var(--crate-fs-sub);
 }
 
 .crate-builder__sticky-controls {
@@ -1754,8 +1769,8 @@
   display: flex;
   flex-direction: column;
   gap: var(--crate-s2);
-  padding: var(--crate-s2) 0;
-  background: var(--crate-surface);
+  padding: var(--crate-s1) 0 var(--crate-s2);
+  background: var(--crate-surface-sunken);
   border-bottom: 1px solid var(--crate-border);
 }
 .crate-builder__foot {
@@ -1773,10 +1788,10 @@
 .crate-builder__name-input {
   flex: 1 1 auto;
   min-width: 0;
-  min-height: var(--crate-btn-h-sm);
-  height: var(--crate-btn-h-sm);
-  padding: 0 var(--crate-s2);
-  font-size: var(--crate-fs-small);
+  min-height: var(--crate-control-h);
+  height: var(--crate-control-h);
+  padding: 0 var(--crate-s3);
+  font-size: var(--crate-fs-body);
 }
 .crate-builder__foot-actions {
   display: flex;
@@ -1792,10 +1807,10 @@
   justify-content: space-between;
   gap: var(--crate-s2);
   width: 100%;
-  min-height: var(--crate-btn-h);
+  min-height: var(--crate-control-h);
   padding: 0 var(--crate-s3);
-  border: 1px solid var(--crate-border-control);
-  border-radius: var(--crate-r-md);
+  border: 1px solid var(--crate-border-strong);
+  border-radius: var(--crate-r-pill);
   background: var(--crate-surface-field);
   color: var(--crate-text);
   font-family: var(--crate-font);
@@ -1946,7 +1961,7 @@
   justify-content: space-between;
   gap: var(--crate-s2);
   width: 100%;
-  min-height: var(--crate-btn-h-sm);
+  min-height: var(--crate-control-h);
   padding: var(--crate-s1) var(--crate-s3);
   border: 1px solid var(--crate-border);
   border-radius: var(--crate-r-md);
@@ -1985,7 +2000,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--crate-muted);
-  font-size: var(--crate-fs-small);
+  font-size: var(--crate-fs-sub);
 }
 .crate-plan__options-chevron {
   display: inline-flex;
@@ -2021,18 +2036,16 @@
   gap: var(--crate-s1);
 }
 .crate-plan__option-label {
-  color: var(--crate-muted);
-  font-size: var(--crate-fs-micro);
+  color: var(--crate-text);
+  font-size: var(--crate-fs-sub);
   font-weight: var(--crate-fw-bold);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
 }
 .crate-plan__segmented {
   display: flex;
   flex-wrap: nowrap;
   gap: 2px;
-  padding: 4px;
-  border-radius: var(--crate-r-md);
+  padding: 3px;
+  border-radius: var(--crate-r-pill);
   background: var(--crate-surface-segmented);
 }
 .crate-plan__seg-btn {
@@ -2041,11 +2054,11 @@
   min-height: var(--crate-btn-h-sm);
   padding: 0 var(--crate-s2);
   border: 0;
-  border-radius: var(--crate-r-sm);
+  border-radius: var(--crate-r-pill);
   background: transparent;
   color: var(--crate-muted);
   font-family: var(--crate-font);
-  font-size: var(--crate-fs-small);
+  font-size: var(--crate-fs-sub);
   font-weight: var(--crate-fw-medium);
   white-space: nowrap;
   overflow: hidden;
@@ -2094,6 +2107,13 @@
   align-items: center;
   gap: var(--crate-s2);
   width: 100%;
+}
+.crate-plan__foot > .crate-drawer__actions:last-child {
+  gap: 4px;
+}
+.crate-plan__foot > .crate-drawer__actions:last-child .crate-btn--small {
+  min-height: 28px;
+  padding: 0 var(--crate-s2);
 }
 .crate-plan__reorder-bar {
   display: flex;
@@ -2548,6 +2568,96 @@
   gap: var(--crate-s2);
 }
 
+/* Edit transition recorder controls (uses theme tokens only). */
+.crate-rec {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--crate-s2);
+  margin-right: var(--crate-s2);
+  -webkit-app-region: no-drag;
+}
+.crate-rec__toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--crate-r-pill);
+  border: 1px solid var(--crate-border);
+  background: var(--crate-surface-segmented);
+}
+.crate-rec__seg {
+  padding: 4px 10px;
+  border: 0;
+  border-radius: var(--crate-r-pill);
+  background: transparent;
+  color: var(--crate-muted);
+  font-family: var(--crate-font);
+  font-size: var(--crate-fs-small);
+  font-weight: var(--crate-fw-bold);
+  cursor: pointer;
+  transition:
+    background-color var(--crate-dur) var(--crate-ease),
+    color var(--crate-dur) var(--crate-ease),
+    transform var(--crate-dur) var(--crate-ease);
+}
+.crate-rec__seg--active {
+  background: var(--crate-surface-card);
+  color: var(--crate-text);
+}
+.crate-rec__btn,
+.crate-rec__show {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: var(--crate-btn-h-sm);
+  padding: 0 var(--crate-s3);
+  border-radius: var(--crate-r-pill);
+  border: 1px solid var(--crate-border);
+  background: var(--crate-surface-card);
+  color: var(--crate-text);
+  font-family: var(--crate-font);
+  font-size: var(--crate-fs-small);
+  font-weight: var(--crate-fw-bold);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition:
+    background-color var(--crate-dur) var(--crate-ease),
+    border-color var(--crate-dur) var(--crate-ease),
+    color var(--crate-dur) var(--crate-ease),
+    transform var(--crate-dur) var(--crate-ease);
+}
+.crate-rec__btn:not(:disabled):active,
+.crate-rec__show:not(:disabled):active,
+.crate-rec__seg:not(:disabled):active {
+  transform: scale(0.97);
+  transition-duration: 100ms;
+}
+.crate-rec__btn:focus-visible,
+.crate-rec__show:focus-visible,
+.crate-rec__seg:focus-visible {
+  outline: 2px solid var(--crate-text);
+  outline-offset: 2px;
+}
+@media (hover: hover) {
+  .crate-rec__btn:not(:disabled):hover,
+  .crate-rec__show:not(:disabled):hover {
+    background: var(--crate-hover-strong);
+    border-color: var(--crate-border-strong);
+  }
+  .crate-rec__seg:not(:disabled):not(.crate-rec__seg--active):hover {
+    color: var(--crate-text);
+  }
+}
+.crate-rec__btn--live {
+  border-color: var(--crate-status-err);
+  color: var(--crate-status-err);
+}
+.crate-rec__btn:disabled,
+.crate-rec__seg:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .crate-animate,
   .crate-popover {
@@ -2571,10 +2681,16 @@
   .crate-plan__seg-btn,
   .crate-plan__tools,
   .crate-tab,
-  .crate-dl-pill {
+  .crate-dl-pill,
+  .crate-rec__seg,
+  .crate-rec__btn,
+  .crate-rec__show {
     transition: none;
   }
-  .crate-hpop__key:active {
+  .crate-hpop__key:active,
+  .crate-rec__btn:active,
+  .crate-rec__show:active,
+  .crate-rec__seg:active {
     transform: none;
   }
 }

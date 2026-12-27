@@ -473,6 +473,24 @@ def score_candidate(candidate: dict[str, Any], metadata: dict[str, Any]) -> floa
                 score += 25.0 * (len(t_art & c_art) / max(len(t_art), len(c_art)))
 
     # Duration proximity.
+    prefer_extended = bool(metadata.get("prefer_extended"))
+    is_extended_cand = any(tag in cand_tags for tag in ("extended", "club mix"))
+    same_base_artist = bool(
+        norm_target_artist
+        and norm_cand_artist
+        and (
+            norm_target_artist == norm_cand_artist
+            or norm_target_artist in norm_cand_artist
+            or norm_cand_artist in norm_target_artist
+        )
+    )
+    same_base_title = bool(base_target and base_cand and base_target == base_cand)
+    extended_same_track = (
+        prefer_extended and is_extended_cand and same_base_artist and same_base_title
+    )
+    if extended_same_track:
+        score += 12.0
+
     duration_ms = metadata.get("duration_ms")
     cand_dur = candidate.get("duration_s")
     if duration_ms is not None and cand_dur is not None:
@@ -482,6 +500,9 @@ def score_candidate(candidate: dict[str, Any], metadata: dict[str, Any]) -> floa
                 score += 20.0
             elif diff <= 5.0:
                 score += 12.0
+            elif extended_same_track and float(cand_dur) >= float(duration_ms) / 1000.0:
+                # DJ Extended/Club Mixes are intentionally longer than Spotify Radio Edits.
+                pass
             elif diff <= 15.0:
                 score -= 10.0
             else:
@@ -573,6 +594,21 @@ def select_best_candidate(
     )
     if top_score >= 85.0 and (top_score - second_score >= 15.0 or same_recording):
         return (top_cand, ordered, "search")
+
+    # Optional Gemini Decision 1 disambiguation for ambiguous candidates.
+    try:
+        import decisions as _decisions
+
+        if _decisions.is_configured():
+            picked = _decisions.disambiguate_tidal_candidates(
+                metadata,
+                ordered,
+                prefer_extended=bool(metadata.get("prefer_extended")),
+            )
+            if picked is not None:
+                return (picked, ordered, "decision_ai")
+    except Exception:
+        pass
 
     return (None, ordered, "ambiguous")
 

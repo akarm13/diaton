@@ -28,7 +28,7 @@ export const HELPER_RESTART_COMMAND = 'diaton-helper restart';
  * release that changes the helper in a way the extension depends on; it can never be newer than
  * `VERSION`, since that is the helper the commands above install.
  */
-export const MIN_HELPER_VERSION = '2.1.2';
+export const MIN_HELPER_VERSION = '2.2.0';
 export const UV_INSTALL_URL = 'https://docs.astral.sh/uv/getting-started/installation/';
 export const FFMPEG_URL = 'https://ffmpeg.org/download.html';
 
@@ -247,7 +247,11 @@ export function sanitizeFileName(rawName, fallbackExt: any = 'flac') {
 /** Queue a download for a full Spotify or Tidal track URL, optionally with metadata and format. */
 export async function createJob(url, { metadata, format, signal }: any = {}) {
   const body: any = { url };
-  if (metadata && typeof metadata === 'object') body.metadata = metadata;
+  if (metadata && typeof metadata === 'object') {
+    body.metadata = CONFIG.preferExtendedMix ? { ...metadata, prefer_extended: true } : metadata;
+  } else if (CONFIG.preferExtendedMix) {
+    body.metadata = { prefer_extended: true };
+  }
   const resolvedFormat = format ?? CONFIG.downloadFormat;
   if (resolvedFormat) body.format = resolvedFormat;
 
@@ -668,6 +672,163 @@ export async function revealJob(id, { signal }: any = {}) {
       signal: reqSignal,
     });
     return response.ok;
+  } finally {
+    cleanup();
+  }
+}
+
+/** Read-only status of the local Rekordbox 6/7 library bridge. Returns null when unavailable. */
+export async function rekordboxStatus({ refresh = false, signal }: any = {}) {
+  const { signal: reqSignal, cleanup } = buildRequestSignal(signal, HEALTH_TIMEOUT_MS);
+  try {
+    const qs = refresh ? '?refresh=1' : '';
+    const response = await fetch(`${helperEndpoint()}/rekordbox/status${qs}`, {
+      headers: headers({ json: false }),
+      signal: reqSignal,
+    });
+    if (!response.ok) return null;
+    return await response.json();
+  } catch {
+    return null;
+  } finally {
+    cleanup();
+  }
+}
+
+/** Match tracks against the local Rekordbox 6/7 library by ISRC or normalized artist+title. */
+export async function matchRekordboxTracks(tracks, { signal }: any = {}) {
+  const list = Array.isArray(tracks) ? tracks : [];
+  if (list.length === 0) return {};
+  const { signal: reqSignal, cleanup } = buildRequestSignal(signal, REQUEST_TIMEOUT_MS);
+  try {
+    const response = await fetch(`${helperEndpoint()}/rekordbox/match`, {
+      method: 'POST',
+      headers: headers(),
+      body: JSON.stringify({
+        tracks: list.map((t) => ({
+          id: t?.id || '',
+          uri: t?.uri || '',
+          title: t?.title || t?.name || '',
+          artist: t?.artist || '',
+          isrc: t?.isrc || '',
+        })),
+      }),
+      signal: reqSignal,
+    });
+    if (!response.ok) return {};
+    const payload = await response.json().catch(() => ({}));
+    return payload?.matches && typeof payload.matches === 'object' ? payload.matches : {};
+  } catch {
+    return {};
+  } finally {
+    cleanup();
+  }
+}
+
+/** Atomically write persistent Rekordbox XML via the helper. */
+export async function syncRekordboxXml(xml, playlistName = 'Diaton Set', { signal }: any = {}) {
+  const { signal: reqSignal, cleanup } = buildRequestSignal(signal, REQUEST_TIMEOUT_MS);
+  try {
+    const response = await fetch(`${helperEndpoint()}/rekordbox/xml`, {
+      method: 'POST',
+      headers: headers(),
+      body: JSON.stringify({ xml, playlist_name: playlistName }),
+      signal: reqSignal,
+    });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(payload.error || hostReplied(response.status));
+    return payload;
+  } finally {
+    cleanup();
+  }
+}
+
+/** Re-rank up to 20 candidate next-tracks against an anchor using Gemini Decision 1. */
+export async function rerankTransitions(anchor, candidates, { signal }: any = {}) {
+  const list = Array.isArray(candidates) ? candidates : [];
+  if (!anchor || list.length === 0) return {};
+  const { signal: reqSignal, cleanup } = buildRequestSignal(signal, 30_000);
+  try {
+    const response = await fetch(`${helperEndpoint()}/decisions/rerank`, {
+      method: 'POST',
+      headers: headers(),
+      body: JSON.stringify({ anchor, candidates: list.slice(0, 20) }),
+      signal: reqSignal,
+    });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(payload.error || hostReplied(response.status));
+    return payload?.scores && typeof payload.scores === 'object' ? payload.scores : {};
+  } finally {
+    cleanup();
+  }
+}
+
+/** Check local transition recorder state/availability. Returns null when unreachable. */
+export async function recordStatus({ signal }: any = {}) {
+  const { signal: reqSignal, cleanup } = buildRequestSignal(signal, HEALTH_TIMEOUT_MS);
+  try {
+    const response = await fetch(`${helperEndpoint()}/record/status`, {
+      headers: headers({ json: false }),
+      signal: reqSignal,
+    });
+    if (!response.ok) return null;
+    return await response.json();
+  } catch {
+    return null;
+  } finally {
+    cleanup();
+  }
+}
+
+/** Start capturing the Edit transition view + live audio on the local helper. */
+export async function startTransitionRecord(payload, { signal }: any = {}) {
+  const { signal: reqSignal, cleanup } = buildRequestSignal(signal, REQUEST_TIMEOUT_MS);
+  try {
+    const response = await fetch(`${helperEndpoint()}/record/start`, {
+      method: 'POST',
+      headers: headers(),
+      body: JSON.stringify(payload),
+      signal: reqSignal,
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || hostReplied(response.status));
+    return data;
+  } finally {
+    cleanup();
+  }
+}
+
+/** Stop capturing and render the shareable MP4 clip (9:16 Story Card or Wide). */
+export async function stopTransitionRecord(payload: any = {}, { signal }: any = {}) {
+  const { signal: reqSignal, cleanup } = buildRequestSignal(signal, 90_000);
+  try {
+    const response = await fetch(`${helperEndpoint()}/record/stop`, {
+      method: 'POST',
+      headers: headers(),
+      body: JSON.stringify(payload),
+      signal: reqSignal,
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || hostReplied(response.status));
+    return data;
+  } finally {
+    cleanup();
+  }
+}
+
+/** Reveal a recorded transition clip in Explorer/Finder. */
+export async function revealRecording(file = '', { signal }: any = {}) {
+  const { signal: reqSignal, cleanup } = buildRequestSignal(signal, REQUEST_TIMEOUT_MS);
+  try {
+    const response = await fetch(`${helperEndpoint()}/record/reveal`, {
+      method: 'POST',
+      headers: headers(),
+      body: JSON.stringify(file ? { file } : {}),
+      signal: reqSignal,
+    });
+    return response.ok;
+  } catch {
+    return false;
   } finally {
     cleanup();
   }

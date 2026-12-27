@@ -214,12 +214,57 @@ function hasTimeSignatureMismatch(from, candidate) {
  * every pair was most of that time. `scorePrepared` on two of these is `suggestScore` on the tracks.
  */
 export function prepareTrack(track) {
+  const clubEnergy =
+    typeof track?.clubEnergy === 'number' && Number.isFinite(track.clubEnergy)
+      ? track.clubEnergy
+      : null;
+  const vocalDensity =
+    typeof track?.vocalDensity === 'number' && Number.isFinite(track.vocalDensity)
+      ? track.vocalDensity
+      : null;
+  const subgenre =
+    typeof track?.subgenre === 'string' && track.subgenre.trim()
+      ? track.subgenre.trim().toLowerCase()
+      : null;
+  const setRole =
+    typeof track?.setRole === 'string' && track.setRole.trim()
+      ? track.setRole.trim().toLowerCase()
+      : null;
   return {
     key: parseTrack(track),
     tempo: track?.tempo,
-    energy: track?.energy,
+    energy: track?.energy ?? clubEnergy,
+    clubEnergy,
+    vocalDensity,
+    subgenre,
+    setRole,
     meter: meterOf(track),
   };
+}
+
+/**
+ * Pure vibe compatibility adjustment when both tracks carry DJ profile attributes.
+ * Returns 0 when either track lacks profile fields so legacy tracks score identically.
+ */
+export function vibeAdjustment(fromPrepared, toPrepared) {
+  if (!fromPrepared || !toPrepared) return 0;
+  let delta = 0;
+  if (
+    fromPrepared.vocalDensity !== null &&
+    toPrepared.vocalDensity !== null &&
+    fromPrepared.vocalDensity >= 2.5 &&
+    toPrepared.vocalDensity >= 2.5
+  ) {
+    delta -= 0.08;
+  }
+  if (
+    fromPrepared.subgenre &&
+    toPrepared.subgenre &&
+    fromPrepared.subgenre === toPrepared.subgenre
+  ) {
+    delta += 0.05;
+  }
+  return delta;
 }
 
 /**
@@ -261,6 +306,10 @@ export function scorePrepared(
   let total = key * w.key + tempo * w.tempo + energy * w.energy;
   if (from.meter !== null && candidate.meter !== null && from.meter !== candidate.meter) {
     total = Math.max(0, total - TIME_SIGNATURE_PENALTY);
+  }
+  const vibe = vibeAdjustment(from, candidate);
+  if (vibe !== 0) {
+    total = Math.max(0, Math.min(1, total + vibe));
   }
   return total;
 }

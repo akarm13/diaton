@@ -1,5 +1,18 @@
 # Changelog
 
+## v2.2.0
+
+### Transition recorder, Rekordbox 6/7 bridge & Gemini Decision 1 ranking
+
+- Added a one-click `● Record` control and `9:16` / `Wide` layout toggle inside Spotify's `Edit transition` dialog, capturing live waveform video and desktop loopback audio via `diaton-helper` into a `1080×1920` Story Card or landscape MP4 with Track A/B sleeves, Camelot key chips, preset details, and automatic end-of-preview stop.
+- Added a read-only Pioneer Rekordbox 6/7 `master.db` bridge (`pyrekordbox`) and `Sync to Rekordbox` export action in Set Builder and Set Planner, matching tracks by ISRC or normalized artist and title while enriching `rekordbox.xml` with `Genre`, `Grouping`, `Rating`, and `#MyTag` comments.
+- Added optional `gemini-decision-1` DJ audio profiling, Tidal candidate disambiguation, `Smart rank` (`0.65` harmonic/tempo score + `0.35` vibe fit with `· Drop swap` tags) in Set Builder, and a `Prefer Extended & Club Mixes` toggle in `Settings → Downloads`.
+
+### Native Spotify Encore typography & panel layout
+
+- Upgraded Diaton Settings, Set Builder, and Set Planner to Spotify Encore Desktop typography and proportions (`14px` body and controls, `15px` row labels and track titles, `16px` sentence-case section headings, `20px` panel titles, `40×22` switches, `500px` default drawer width, and `#121212` docked panel framing) while preserving compact `12px–13px` inline tracklist cells.
+- Converted Settings tabs, drawer quick filters, energy direction controls, and searchable dropdown triggers to Encore pill styling, removed row-by-row horizontal divider clutter in Settings, and kept all quick filters and export links on single-row horizontal bars so 5+ suggestion rows stay visible above the fold.
+
 ## v2.1.2
 
 ### Parallel download engine & extension latency fixes

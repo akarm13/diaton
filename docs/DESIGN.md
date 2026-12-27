@@ -277,6 +277,36 @@ The switch uses `role="switch"` with `aria-checked`, measures 36×20 px (with a 
 
 ---
 
+## Story card (9:16 export)
+
+The shareable `1080×1920` Story Card rendered by `diaton-helper` follows its own dedicated design
+system module, [`helper/story_design.py`](../helper/story_design.py), so visual rules live in one
+place instead of scattered pixel offsets inside the recorder.
+
+- **Palette parity.** All 24 Camelot key chips copy the exact Mixed In Key hex values from
+  `src/ui/tokens.ts` (asserted byte-for-byte by `helper/test_recorder.py`), and the brand icon and
+  footer spectrum bar use the 10-segment wheel colours from `img/icon.svg`.
+- **8 px grid, concentric radii & 2× breathing room.** Header, Track A card, Track B card, and the
+  spec row align to the same `48 px` outer rail (`984 px` content width, `x = 48..1032`). Track
+  cards use concentric corners (`14 px` cover radius + `20 px` inset = `34 px` card radius) with
+  `40 px` (`2×`) gaps above and below the recessed `1080×584` hero waveform.
+- **Two-track atmosphere & depth over borders.** The backdrop glows purely from Track A's blurred
+  artwork on top and Track B's on bottom (no synthetic purple wash). Cards sit on soft drop shadows
+  with a top specular edge, album sleeves carry a `1 px` pure-white inset hairline, and the bottom
+  uses one focal preset pill paired with borderless inline metadata and a minimal `Mixed with
+Diaton` footer.
+- **Optical badge, tracked display type & midline centering.** Display titles and the `Diaton`
+  wordmark use tight negative tracking (`-1 px`) and typographic apostrophes, small badges use
+  subtle positive tracking (`+0.4–0.5 px`), BPM numbers step down with a lighter `BPM` unit so the
+  track title leads, and every badge/pill/row locks its inked `textbbox` center to a shared midline
+  (`draw_text_at_midline` / `draw_pill`).
+- **Clean waveform edge.** Spotify's native `"8 bars"` pill sits below the lower waveform edge and
+  gets clipped when framed tightly. The recorder crops strictly above it (`bars_cropped_clean`) —
+  with a bottom 13% safety trim in `ffmpeg` when needed — and renders `8 bars` cleanly inside the
+  unified transition spec pill bar instead.
+
+---
+
 ## Changing the design
 
 1. Edit `src/styles/tokens.css` (or `src/ui/tokens.ts` for Camelot palette helpers). Feature CSS reads tokens only, so changes land everywhere at once.

@@ -32,6 +32,7 @@ import { disposeDownloadProgress } from './download/progress.ts';
 import { clearFilter, initKeyFilter } from './tracklist/filter.ts';
 import { registerSetBuilderMenu } from './setbuilder/builder.tsx';
 import { registerSetlistMenu } from './setbuilder/setlist.ts';
+import { initTransitionRecorder } from './transition/recorder.ts';
 import { clearContextCache } from './spotify/contextTracks.ts';
 import { compareVersions } from './spotify/bridge.ts';
 import { MENU_ICON } from './ui/icon.ts';
@@ -155,6 +156,7 @@ async function start() {
   registerDispose(tryOptional('download menu', () => registerDownloadMenu()));
   registerDispose(tryOptional('set builder menu', () => registerSetBuilderMenu()));
   registerDispose(tryOptional('setlist menu', () => registerSetlistMenu()));
+  registerDispose(tryOptional('transition recorder', () => initTransitionRecorder()));
 
   setQueueTrackInfo(queueTrackInfo);
   setAddInfoToTrack(addInfoToTrack);
@@ -328,7 +330,7 @@ async function start() {
       if (addedNodes.length === 0 && removedNodes.length === 0) continue;
       if (
         target instanceof Element &&
-        target.closest('.crate-drawer, .crate-popover, .crate-dl-pill, .crate-np')
+        target.closest('.crate-drawer, .crate-popover, .crate-dl-pill, .crate-np, .crate-rec')
       ) {
         continue;
       }

@@ -21,7 +21,7 @@ RUN groupadd --system crate \
     && chown -R crate:crate /opt/crate /data
 
 WORKDIR /opt/crate
-COPY --chown=crate:crate bridge.py matcher.py tidal_auth.py /opt/crate/
+COPY --chown=crate:crate bridge.py matcher.py tidal_auth.py rekordbox.py decisions.py recorder.py story_design.py /opt/crate/
 
 USER crate
 

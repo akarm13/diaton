@@ -1,7 +1,11 @@
-import { CONFIG, saveConfig } from '../config.ts';
+import { CONFIG, isBridgeConfigured, saveConfig } from '../config.ts';
 import { trackDb } from '../data/trackCache.ts';
 import { tempoReadings } from '../music/theory.ts';
-import { downloadedFilesByTrack } from '../spotify/bridge.ts';
+import {
+  downloadedFilesByTrack,
+  matchRekordboxTracks,
+  syncRekordboxXml,
+} from '../spotify/bridge.ts';
 import { parseTrackId } from '../spotify/uri.ts';
 import { getRowTrackMeta } from '../tracklist/rows.ts';
 import { ICON_PLAY } from '../ui/icons.ts';
@@ -667,6 +671,22 @@ export function exportLinkNote(format, linked, total) {
   return `Linked ${linked} of ${total} tracks to your downloaded files; ${rest}.`;
 }
 
+/** Merge downloaded local files with read-only Rekordbox 6/7 `master.db` library paths. */
+export async function resolveExportLocations(order) {
+  const locations = await downloadedFilesByTrack();
+  try {
+    const rbMatches = await matchRekordboxTracks(order);
+    for (const [key, rec] of Object.entries(rbMatches || {})) {
+      if (rec && typeof rec === 'object' && (rec as any).path && !locations.has(key)) {
+        locations.set(key, (rec as any).path);
+      }
+    }
+  } catch {
+    // Optional helper lookup; export still proceeds with downloaded files only.
+  }
+  return locations;
+}
+
 /** M3U8, Rekordbox XML, CSV and Copy text, shared by Set Builder and Set Planner. */
 export function buildExportButtons(getOrder, playlistName) {
   const actions = el('div', 'crate-drawer__actions');
@@ -679,7 +699,7 @@ export function buildExportButtons(getOrder, playlistName) {
       try {
         const order = getOrder();
         const name = resolveName();
-        const locations = await downloadedFilesByTrack();
+        const locations = await resolveExportLocations(order);
         triggerFileDownload(build(order, locations, name), setFileName(name, format), mimeType);
         const note = exportLinkNote(format, countLinked(order, locations), order.length);
         if (note) notify(note);
@@ -745,5 +765,36 @@ export function buildExportButtons(getOrder, playlistName) {
   });
 
   actions.append(m3uBtn, xmlBtn, csvBtn, copyBtn);
+
+  if (isBridgeConfigured()) {
+    const syncBtn = el(
+      'button',
+      'crate-btn crate-btn--ghost crate-btn--small',
+      'Sync to Rekordbox',
+    );
+    syncBtn.type = 'button';
+    syncBtn.dataset.crateFocus = 'export:rb-sync';
+    syncBtn.addEventListener('click', async () => {
+      if (syncBtn.disabled) return;
+      syncBtn.disabled = true;
+      try {
+        const order = getOrder();
+        const name = resolveName();
+        const locations = await resolveExportLocations(order);
+        const xml = exportRekordboxXML(order, { playlistName: name, locations });
+        const res = await syncRekordboxXml(xml, name);
+        const linked = countLinked(order, locations);
+        notify(
+          `Synced ${order.length} tracks (${linked} linked) to ${res?.path || 'rekordbox.xml'}`,
+        );
+      } catch (err: any) {
+        notify(`Could not sync to Rekordbox: ${err?.message || err}`, true);
+      } finally {
+        syncBtn.disabled = false;
+      }
+    });
+    actions.appendChild(syncBtn);
+  }
+
   return actions;
 }

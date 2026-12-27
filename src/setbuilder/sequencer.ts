@@ -144,7 +144,7 @@ export function toCandidate(track, info: any = track) {
   const uri = typeof track.uri === 'string' ? track.uri : '';
   const id = track.id ?? (uri.startsWith('spotify:track:') ? (uri.split(':')[2] ?? '') : '');
 
-  return {
+  const out: any = {
     uri,
     id,
     title: track.title || track.name || id,
@@ -158,6 +158,19 @@ export function toCandidate(track, info: any = track) {
     valence,
     time_signature: timeSignature,
   };
+  const clubEnergy = info.clubEnergy ?? track.clubEnergy;
+  if (validMetric(clubEnergy)) out.clubEnergy = clubEnergy;
+  const vocalDensity = info.vocalDensity ?? track.vocalDensity;
+  if (validMetric(vocalDensity)) out.vocalDensity = vocalDensity;
+  const subgenre = info.subgenre ?? track.subgenre;
+  if (typeof subgenre === 'string' && subgenre) out.subgenre = subgenre;
+  const setRole = info.setRole ?? track.setRole;
+  if (typeof setRole === 'string' && setRole) out.setRole = setRole;
+  const rating = info.rating ?? track.rating;
+  if (validMetric(rating)) out.rating = rating;
+  const myTags = info.myTags ?? track.myTags;
+  if (Array.isArray(myTags) && myTags.length > 0) out.myTags = myTags;
+  return out;
 }
 
 /**

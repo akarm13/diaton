@@ -166,6 +166,20 @@ function rekordboxTonality(writtenKey, camelot) {
   return camelot || '';
 }
 
+function resolveProfile(track, profiles) {
+  if (!profiles || typeof profiles.get !== 'function') return null;
+  const uri = String(track?.uri || '');
+  const id = track?.id || uri.split(':')[2] || '';
+  return profiles.get(id) || profiles.get(uri) || null;
+}
+
+function rekordboxRating(raw) {
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n <= 0) return null;
+  if (n <= 5) return Math.round(n) * 51;
+  return Math.min(255, Math.round(n));
+}
+
 /**
  * Valid Pioneer Rekordbox `DJ_PLAYLISTS` XML with `COLLECTION` tracks (`Tonality`, `AverageBpm`,
  * `Name`, `Artist`) and an ordered `PLAYLISTS` node.
@@ -174,7 +188,10 @@ function rekordboxTonality(writtenKey, camelot) {
  * Rekordbox loads audio from disk, so a Spotify URI there is not an address it can use; a track
  * without a file is listed with its name, key and BPM and no `Location` at all.
  */
-export function exportRekordboxXML(tracks, { playlistName = 'Diaton Set', locations }: any = {}) {
+export function exportRekordboxXML(
+  tracks,
+  { playlistName = 'Diaton Set', locations, profiles }: any = {},
+) {
   const list = Array.isArray(tracks) ? tracks : [];
   const safePlaylistName = escapeXml(cleanSingleLine(playlistName) || 'Diaton Set');
 
@@ -184,6 +201,7 @@ export function exportRekordboxXML(tracks, { playlistName = 'Diaton Set', locati
   list.forEach((track, index) => {
     const id = index + 1;
     const f = resolveFields(track);
+    const prof = resolveProfile(track, profiles);
     const tonality = rekordboxTonality(f.writtenKey, f.camelot);
     const attrs = [
       `TrackID="${id}"`,
@@ -193,7 +211,24 @@ export function exportRekordboxXML(tracks, { playlistName = 'Diaton Set', locati
       `Tonality="${escapeXml(tonality)}"`,
     ];
     if (f.durationSec > 0) attrs.push(`TotalTime="${f.durationSec}"`);
-    if (f.camelot) attrs.push(`Comments="${escapeXml(f.camelot)}"`);
+    const genre = cleanSingleLine(
+      track?.genre || track?.subgenre || prof?.genre || prof?.subgenre || '',
+    );
+    if (genre) attrs.push(`Genre="${escapeXml(genre)}"`);
+    const grouping = cleanSingleLine(track?.grouping || track?.setRole || prof?.set_role || '');
+    if (grouping) attrs.push(`Grouping="${escapeXml(grouping)}"`);
+    const ratingVal = rekordboxRating(
+      track?.rating ?? track?.clubEnergyStars ?? prof?.club_energy_stars,
+    );
+    if (ratingVal !== null) attrs.push(`Rating="${ratingVal}"`);
+    const myTags = Array.isArray(track?.myTags)
+      ? track.myTags
+      : Array.isArray(prof?.my_tags)
+        ? prof.my_tags
+        : [];
+    const cleanTags = myTags.map(cleanSingleLine).filter(Boolean);
+    const commentParts = [f.camelot, ...cleanTags].filter(Boolean);
+    if (commentParts.length > 0) attrs.push(`Comments="${escapeXml(commentParts.join(' '))}"`);
     const location = rekordboxLocation(localPathFor(track, locations));
     if (location) attrs.push(`Location="${escapeXml(location)}"`);
 

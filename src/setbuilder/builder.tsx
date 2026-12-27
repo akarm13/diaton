@@ -11,7 +11,7 @@ import { countLinked, exportCSV, exportM3U8, exportRekordboxXML } from './export
 import { formatBpm, formatKeyLabel } from '../music/format.ts';
 import { assessTransition } from '../music/mixing.ts';
 import { normalizeCamelot } from '../music/theory.ts';
-import { downloadedFilesByTrack } from '../spotify/bridge.ts';
+import { rerankTransitions, syncRekordboxXml } from '../spotify/bridge.ts';
 import {
   fetchTrackDetails,
   getCachedSourceTracks,
@@ -69,6 +69,7 @@ import {
   previewTransition,
   queueTracks,
   readDomTrackDetails,
+  resolveExportLocations,
   saveAsNewPlaylist,
   setFileName,
   setlistText,
@@ -324,6 +325,7 @@ function PreviewIconButton({
 
 function SuggestionRow({
   candidate,
+  smartScore,
   swapArmed,
   previewAtDrop,
   transitionState,
@@ -331,6 +333,7 @@ function SuggestionRow({
   onAddOrSwap,
 }: {
   candidate: any;
+  smartScore?: any;
   swapArmed: boolean;
   previewAtDrop: boolean;
   transitionState: TransitionPreviewState;
@@ -341,8 +344,9 @@ function SuggestionRow({
   const factor = /\((half|double)-time\)$/.exec(pitch);
   const rawMove = String(candidate.move || '');
   const shortMove = rawMove.replace(/^semitone boost \(\+7\)$/i, '+7 boost');
-  const moveLabel = factor ? `${shortMove} · ${factor[1]}-time` : shortMove;
-  const fullMoveLabel = factor ? `${rawMove} · ${factor[1]}-time` : rawMove;
+  const dropTag = smartScore && Number(smartScore.drop_swap_prob) >= 0.75 ? ' · Drop swap' : '';
+  const moveLabel = `${factor ? `${shortMove} · ${factor[1]}-time` : shortMove}${dropTag}`;
+  const fullMoveLabel = `${factor ? `${rawMove} · ${factor[1]}-time` : rawMove}${dropTag}`;
   const cleanPitch = factor ? pitch.slice(0, factor.index).trim() : pitch;
 
   const hasEnergy = typeof candidate.energy === 'number' && Number.isFinite(candidate.energy);
@@ -507,7 +511,7 @@ function BuilderFooter({
     if (exportBusy) return;
     setExportBusy(format);
     try {
-      const locations = await downloadedFilesByTrack();
+      const locations = await resolveExportLocations(trail);
       triggerFileDownload(build(trail, locations), setFileName(setName, format), mimeType);
       const note = exportLinkNote(format, countLinked(trail, locations), trail.length);
       if (note) notify(note);
@@ -691,6 +695,34 @@ function BuilderFooter({
               ? 'Copy failed'
               : 'Copy text'}
         </button>
+
+        {bridgeReady ? (
+          <button
+            type="button"
+            className="crate-btn crate-btn--ghost crate-btn--small"
+            data-crate-focus="export:rb-sync"
+            disabled={exportBusy === 'rb-sync'}
+            onClick={async () => {
+              if (exportBusy) return;
+              setExportBusy('rb-sync');
+              try {
+                const locations = await resolveExportLocations(trail);
+                const xml = exportRekordboxXML(trail, { playlistName: setName, locations });
+                const res = await syncRekordboxXml(xml, setName);
+                const linked = countLinked(trail, locations);
+                notify(
+                  `Synced ${trail.length} tracks (${linked} linked) to ${res?.path || 'rekordbox.xml'}`,
+                );
+              } catch (err: any) {
+                notify(`Could not sync to Rekordbox: ${err?.message || err}`, true);
+              } finally {
+                setExportBusy(null);
+              }
+            }}
+          >
+            Sync to Rekordbox
+          </button>
+        ) : null}
       </div>
     </div>
   );
@@ -767,6 +799,10 @@ function SetBuilderApp({
   const [draftRestoring, setDraftRestoring] = useState(false);
   const [dlProgress, setDlProgress] = useState(() => getDownloadProgress());
   const [downloading, setDownloading] = useState(false);
+  const [smartRanking, setSmartRanking] = useState(false);
+  const [smartScoresByAnchor, setSmartScoresByAnchor] = useState<
+    Record<string, Record<string, any>>
+  >({});
   const [transitionState, setTransitionState] = useState<TransitionPreviewState>(() =>
     getTransitionPreviewState(),
   );
@@ -1322,6 +1358,26 @@ function SetBuilderApp({
     : totalMatching > suggestions.length
       ? `Suggestions · ${count(suggestions.length)} of ${count(totalMatching)}`
       : `Suggestions · ${count(totalMatching)}`;
+
+  const anchorKey = current?.uri || '';
+  const activeSmartScores = anchorKey ? smartScoresByAnchor[anchorKey] || null : null;
+  const orderedSuggestions = useMemo(() => {
+    if (!activeSmartScores) return suggestions;
+    const rankScoreOf = (candidate: any) => {
+      const s = activeSmartScores[candidate.id] || activeSmartScores[candidate.uri] || null;
+      if (!s) return null;
+      const base = typeof candidate.score === 'number' ? candidate.score : 0.5;
+      return 0.65 * base + 0.35 * Number(s.vibe_score ?? 0.5);
+    };
+    return suggestions.slice().sort((a, b) => {
+      const sa = rankScoreOf(a);
+      const sb = rankScoreOf(b);
+      if (sa === null && sb === null) return 0;
+      if (sa === null) return 1;
+      if (sb === null) return -1;
+      return sb - sa;
+    });
+  }, [suggestions, activeSmartScores]);
 
   return (
     <>
@@ -1880,6 +1936,36 @@ function SetBuilderApp({
                     : sourceName(activeSource)}
                 </span>
               ) : null}
+              {isBridgeConfigured() && totalUnpicked > 0 ? (
+                <button
+                  type="button"
+                  className="crate-btn crate-btn--ghost crate-btn--small"
+                  data-crate-focus="smart-rank"
+                  disabled={smartRanking}
+                  onClick={async () => {
+                    if (smartRanking || !current) return;
+                    const stage1 = session.suggestions(filterQuery).slice(0, 15);
+                    if (stage1.length === 0) return;
+                    setSmartRanking(true);
+                    try {
+                      const scores = await rerankTransitions(current, stage1);
+                      if (!drawer.signal.aborted) {
+                        setSmartScoresByAnchor((prev) => ({
+                          ...prev,
+                          [anchorKey]: scores,
+                        }));
+                        notify(`Smart-ranked top ${stage1.length} suggestions`);
+                      }
+                    } catch (err: any) {
+                      notify(`Smart rank unavailable: ${err?.message || err}`, true);
+                    } finally {
+                      if (!drawer.signal.aborted) setSmartRanking(false);
+                    }
+                  }}
+                >
+                  {smartRanking ? 'Ranking…' : activeSmartScores ? 'Smart ranked' : 'Smart rank'}
+                </button>
+              ) : null}
               {showFilterInput ? (
                 <input
                   ref={filterInputRef}
@@ -1986,20 +2072,27 @@ function SetBuilderApp({
             ) : (
               <>
                 <div className="crate-drawer__list">
-                  {suggestions.map((candidate) => (
-                    <SuggestionRow
-                      key={candidate.uri}
-                      candidate={candidate}
-                      swapArmed={swapIndex !== null}
-                      previewAtDrop={previewAtDrop}
-                      transitionState={transitionState}
-                      onHearMix={(cand) => {
-                        if (!current) return;
-                        previewTransition(current, cand, { signal: drawer.signal });
-                      }}
-                      onAddOrSwap={(cand) => void handleAddOrSwap(cand)}
-                    />
-                  ))}
+                  {orderedSuggestions.map((candidate) => {
+                    const s =
+                      activeSmartScores?.[candidate.id] ||
+                      activeSmartScores?.[candidate.uri] ||
+                      null;
+                    return (
+                      <SuggestionRow
+                        key={candidate.uri}
+                        candidate={candidate}
+                        smartScore={s}
+                        swapArmed={swapIndex !== null}
+                        previewAtDrop={previewAtDrop}
+                        transitionState={transitionState}
+                        onHearMix={(cand) => {
+                          if (!current) return;
+                          previewTransition(current, cand, { signal: drawer.signal });
+                        }}
+                        onAddOrSwap={(cand) => void handleAddOrSwap(cand)}
+                      />
+                    );
+                  })}
                 </div>
                 {remainingMore > 0 ? (
                   <div ref={sentinelRef} className="crate-builder__sentinel">

@@ -49,6 +49,8 @@ export const DEFAULTS = {
   endpoint: '',
   token: '',
   downloadFormat: 'flac',
+  preferExtendedMix: false,
+  recordLayout: 'story',
   saveToDevice: true,
   openInBrowser: true,
 };
@@ -112,6 +114,7 @@ export const DOWNLOAD_FORMAT_BY_ID = Object.fromEntries(
 );
 
 const VALID_CHIP_STYLES = new Set(['filled', 'tinted', 'dot']);
+const VALID_RECORD_LAYOUTS = new Set(['story', 'landscape']);
 const VALID_DOWNLOAD_FORMATS = new Set<string>(DOWNLOAD_FORMATS.map((fmt) => fmt.value));
 const VALID_PITCH_WINDOWS = new Set([0, 3, 6, 8, 10]);
 
@@ -162,6 +165,7 @@ function sanitizeConfig(raw) {
     .replace(/\/+$/, '');
   merged.token = String(merged.token || '').trim();
   if (!VALID_CHIP_STYLES.has(merged.chipStyle)) merged.chipStyle = DEFAULTS.chipStyle;
+  if (!VALID_RECORD_LAYOUTS.has(merged.recordLayout)) merged.recordLayout = DEFAULTS.recordLayout;
   if (!VALID_DOWNLOAD_FORMATS.has(merged.downloadFormat)) {
     merged.downloadFormat = DEFAULTS.downloadFormat;
   }
@@ -196,7 +200,15 @@ export function saveConfig() {
   }
 }
 
-const DOWNLOAD_KEYS = ['endpoint', 'token', 'downloadFormat', 'saveToDevice', 'openInBrowser'];
+const DOWNLOAD_KEYS = [
+  'endpoint',
+  'token',
+  'downloadFormat',
+  'preferExtendedMix',
+  'recordLayout',
+  'saveToDevice',
+  'openInBrowser',
+];
 
 /**
  * Reset settings to defaults. By default the Downloads section is kept (bridge URL and token,

@@ -643,6 +643,13 @@ export function DownloadsTab({
         onSelect={(next) => onUpdateField('downloadFormat', next)}
       />
 
+      <ToggleRow
+        label="Prefer Extended & Club Mixes"
+        hint="Pick DJ-friendly Extended or Club Mixes on Tidal when matching Spotify radio edits."
+        checked={config.preferExtendedMix}
+        onToggle={(next) => onUpdateField('preferExtendedMix', next)}
+      />
+
       {local ? (
         <RowShell
           label="Where files go"

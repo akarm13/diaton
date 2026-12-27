@@ -64,28 +64,33 @@ const page = pathToFileURL(join(here, 'index.html')).href;
 for (const [scene, file, width, height, scale] of SCENES) {
   const target = join(out, file);
   rmSync(target, { force: true });
-  // A throwaway profile per run, so a running Chrome or the previous capture cannot lock it.
-  const profile = mkdtempSync(join(tmpdir(), 'diaton-showcase-'));
-  const args = [
-    '--headless=new',
-    `--user-data-dir=${profile}`,
-    '--disable-gpu',
-    '--hide-scrollbars',
-    '--allow-file-access-from-files',
-    `--force-device-scale-factor=${scale}`,
-    `--window-size=${width},${height}`,
-    // The icon's rounded corners stay see-through.
-    ...(scene === 'icon' ? ['--default-background-color=00000000'] : []),
-    '--virtual-time-budget=4000',
-    `--screenshot=${target}`,
-    `${page}#${scene}`,
-  ];
-  try {
-    execFileSync(chrome, args, { stdio: 'ignore', timeout: 60_000 });
-  } catch {
-    // Chrome sometimes exits non-zero on shutdown after writing the file; the file is the test.
-  } finally {
-    rmSync(profile, { recursive: true, force: true });
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    // A throwaway profile per run, so a running Chrome or the previous capture cannot lock it.
+    const profile = mkdtempSync(join(tmpdir(), 'diaton-showcase-'));
+    const args = [
+      '--headless=new',
+      `--user-data-dir=${profile}`,
+      '--disable-gpu',
+      '--disable-dev-shm-usage',
+      '--no-sandbox',
+      '--hide-scrollbars',
+      '--allow-file-access-from-files',
+      `--force-device-scale-factor=${scale}`,
+      `--window-size=${width},${height}`,
+      // The icon's rounded corners stay see-through.
+      ...(scene === 'icon' ? ['--default-background-color=00000000'] : []),
+      '--virtual-time-budget=4000',
+      `--screenshot=${target}`,
+      `${page}#${scene}`,
+    ];
+    try {
+      execFileSync(chrome, args, { stdio: 'ignore', timeout: 60_000 });
+    } catch {
+      // Chrome sometimes exits non-zero on shutdown after writing the file; the file is the test.
+    } finally {
+      rmSync(profile, { recursive: true, force: true });
+    }
+    if (existsSync(target) && statSync(target).size > 0) break;
   }
   if (!existsSync(target) || statSync(target).size === 0) {
     throw new Error(`Chrome did not write img/${file}`);

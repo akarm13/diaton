@@ -15,7 +15,7 @@
   background: var(--crate-chip-hue, transparent);
   color: var(--crate-chip-ink, var(--crate-text));
   font-family: var(--crate-font);
-  font-size: var(--crate-fs-body);
+  font-size: var(--crate-fs-sub);
   font-weight: var(--crate-fw-bold);
   line-height: 1;
   letter-spacing: 0.01em;
@@ -88,7 +88,7 @@
   justify-content: center;
   gap: var(--crate-s2);
   min-height: var(--crate-btn-h);
-  padding: 0 var(--crate-s3);
+  padding: 0 var(--crate-s4);
   border: 1px solid var(--crate-border-strong);
   border-radius: var(--crate-r-pill);
   background: transparent;
@@ -171,10 +171,10 @@
 }
 
 .crate-field {
-  min-height: var(--crate-btn-h);
+  min-height: var(--crate-control-h);
   padding: 0 var(--crate-s3);
   border: 1px solid var(--crate-border-control);
-  border-radius: var(--crate-r-sm);
+  border-radius: var(--crate-r-md);
   background: var(--crate-surface-field);
   color: var(--crate-text);
   font-family: var(--crate-font);
@@ -204,18 +204,19 @@
 .crate-segmented {
   display: inline-flex;
   gap: 2px;
-  padding: 2px;
+  padding: 3px;
   border-radius: var(--crate-r-pill);
   background: var(--crate-surface-segmented);
 }
 .crate-segmented__item {
-  padding: var(--crate-s1) var(--crate-s3);
+  min-height: var(--crate-btn-h-sm);
+  padding: 0 var(--crate-s3);
   border: 0;
   border-radius: var(--crate-r-pill);
   background: transparent;
   color: var(--crate-muted);
   font-family: var(--crate-font);
-  font-size: var(--crate-fs-body);
+  font-size: var(--crate-fs-sub);
   font-weight: var(--crate-fw-medium);
   cursor: pointer;
   transition:
@@ -238,8 +239,8 @@
 /* Matches Spotify Encore's native toggle (green track + white circular thumb). */
 .crate-switch {
   position: relative;
-  width: 36px;
-  height: 20px;
+  width: 40px;
+  height: 22px;
   padding: 0;
   border: 0;
   border-radius: var(--crate-r-pill);
@@ -253,8 +254,8 @@
   position: absolute;
   top: 2px;
   left: 2px;
-  width: 16px;
-  height: 16px;
+  width: 18px;
+  height: 18px;
   border-radius: var(--crate-r-pill);
   background: var(--crate-switch-knob);
   transition: transform var(--crate-dur) var(--crate-ease);
@@ -263,17 +264,17 @@
   background: var(--crate-accent);
 }
 .crate-switch[aria-checked='true']::after {
-  transform: translateX(16px);
+  transform: translateX(18px);
 }
 
 .crate-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--crate-s4);
+  gap: var(--crate-s5);
   min-height: var(--crate-row-h-lg);
-  padding: var(--crate-s2) 0;
-  border-bottom: 1px solid var(--crate-border);
+  padding: 10px 0;
+  border-bottom: 0;
   font-family: var(--crate-font);
 }
 .crate-row:last-child {
@@ -285,13 +286,14 @@
 .crate-row__label {
   color: var(--crate-text);
   font-size: var(--crate-fs-label);
-  font-weight: var(--crate-fw-regular);
+  font-weight: var(--crate-fw-medium);
+  line-height: 1.35;
 }
 .crate-row__hint {
-  margin-top: 2px;
+  margin-top: 3px;
   color: var(--crate-muted);
   font-size: var(--crate-fs-body);
-  line-height: 1.4;
+  line-height: 1.45;
 }
 .crate-row__control {
   flex: 0 0 auto;
@@ -301,13 +303,12 @@
 }
 
 .crate-section {
-  margin: var(--crate-s6) 0 var(--crate-s1);
-  color: var(--crate-muted);
-  font-family: var(--crate-font);
-  font-size: var(--crate-fs-small);
+  margin: var(--crate-s6) 0 var(--crate-s2);
+  color: var(--crate-text);
+  font-family: var(--crate-font-title);
+  font-size: var(--crate-fs-lead);
   font-weight: var(--crate-fw-bold);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  letter-spacing: -0.01em;
 }
 .crate-section:first-child {
   margin-top: 0;
