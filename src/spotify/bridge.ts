@@ -28,13 +28,13 @@ export const HELPER_RESTART_COMMAND = 'diaton-helper restart';
  * release that changes the helper in a way the extension depends on; it can never be newer than
  * `VERSION`, since that is the helper the commands above install.
  */
-export const MIN_HELPER_VERSION = '2.2.0';
+export const MIN_HELPER_VERSION = '2.3.0';
 export const UV_INSTALL_URL = 'https://docs.astral.sh/uv/getting-started/installation/';
 export const FFMPEG_URL = 'https://ffmpeg.org/download.html';
 
 const POLL_INTERVAL_MS = 2000;
-const LOCAL_POLL_INTERVAL_MS = 350;
-const LOCAL_INITIAL_POLL_DELAY_MS = 150;
+const LOCAL_POLL_INTERVAL_MS = 250;
+const LOCAL_INITIAL_POLL_DELAY_MS = 120;
 // The helper works through its queue one job at a time and allows a job 300 s to download plus
 // 180 s to transcode. It stamps a job only when its status changes, so "no progress" is measured
 // per status: how long it may sit in the queue, and how long it may run. The cap bounds both.
@@ -263,7 +263,8 @@ export async function createJob(url, { metadata, format, signal }: any = {}) {
       body: JSON.stringify(body),
       signal: reqSignal,
     });
-    const payload = await response.json().catch(() => ({}));
+    const payload =
+      typeof response.json === 'function' ? await response.json().catch(() => ({})) : {};
     if (!response.ok) {
       const error: any = new Error(payload.error || hostReplied(response.status));
       error.status = response.status;
@@ -282,7 +283,8 @@ async function fetchJob(id, { signal }: any = {}) {
       headers: headers(),
       signal: reqSignal,
     });
-    const payload = await response.json().catch(() => ({}));
+    const payload =
+      typeof response.json === 'function' ? await response.json().catch(() => ({})) : {};
     if (response.status === 404) {
       const error: any = new Error(`${hostNoun()} forgot this job (restarted?)`);
       error.status = 404;
@@ -326,6 +328,7 @@ export async function waitForJob(
   let progressAt = started;
   let lastStamp = null;
   let lastStatus = null;
+  let lastUpdateSig = null;
   let consecutiveErrors = 0;
 
   while (true) {
@@ -337,13 +340,15 @@ export async function waitForJob(
     try {
       const job = await fetchJob(id, { signal });
       consecutiveErrors = 0;
-      const stamp = `${job.status}@${job.updated ?? ''}`;
+      const stamp = `${job.status}@${job.updated ?? ''}:${job.stage ?? ''}:${job.progress ?? ''}:${job.bytes_done ?? ''}`;
       if (stamp !== lastStamp) {
         lastStamp = stamp;
         progressAt = Date.now();
       }
-      if (job.status !== lastStatus) {
-        lastStatus = job.status;
+      lastStatus = job.status;
+      const updateSig = `${job.status}@${job.stage ?? ''}:${job.progress ?? ''}:${job.bytes_done ?? ''}`;
+      if (updateSig !== lastUpdateSig) {
+        lastUpdateSig = updateSig;
         if (onUpdate) onUpdate(job);
       }
       if (job.status !== 'queued' && job.status !== 'running') return job;
@@ -382,7 +387,8 @@ export async function retryJob(id, { signal }: any = {}) {
       headers: headers(),
       signal: reqSignal,
     });
-    const payload = await response.json().catch(() => ({}));
+    const payload =
+      typeof response.json === 'function' ? await response.json().catch(() => ({})) : {};
     if (!response.ok) {
       const error: any = new Error(payload.error || hostReplied(response.status));
       error.status = response.status;
@@ -404,7 +410,8 @@ export async function deleteJob(id, { deleteFile = false, signal }: any = {}) {
       headers: headers(),
       signal: reqSignal,
     });
-    const payload = await response.json().catch(() => ({}));
+    const payload =
+      typeof response.json === 'function' ? await response.json().catch(() => ({})) : {};
     if (!response.ok) {
       const error: any = new Error(payload.error || hostReplied(response.status));
       error.status = response.status;
@@ -436,7 +443,8 @@ export async function testBridge({
       headers: headers({ endpoint, token: cleanToken, json: false }),
       signal: reqSignal,
     });
-    const payload = await response.json().catch(() => ({}));
+    const payload =
+      typeof response.json === 'function' ? await response.json().catch(() => ({})) : {};
     if (!response.ok || !payload.ok) {
       return {
         ok: false,
@@ -496,7 +504,9 @@ export async function listJobs({ signal, limit }: any = {}) {
       headers: headers(),
       signal: reqSignal,
     });
-    if (!response.ok) throw new Error(hostReplied(response.status));
+    if (!response.ok || typeof response.json !== 'function') {
+      throw new Error(hostReplied(response.status));
+    }
     const payload = await response.json();
     return payload.jobs ?? [];
   } finally {
@@ -654,7 +664,8 @@ export async function startTidalLogin({ signal }: any = {}) {
       headers: headers(),
       signal: reqSignal,
     });
-    const payload = await response.json().catch(() => ({}));
+    const payload =
+      typeof response.json === 'function' ? await response.json().catch(() => ({})) : {};
     if (!response.ok) throw new Error(payload.error || hostReplied(response.status));
     return payload;
   } finally {
@@ -716,7 +727,8 @@ export async function matchRekordboxTracks(tracks, { signal }: any = {}) {
       signal: reqSignal,
     });
     if (!response.ok) return {};
-    const payload = await response.json().catch(() => ({}));
+    const payload =
+      typeof response.json === 'function' ? await response.json().catch(() => ({})) : {};
     return payload?.matches && typeof payload.matches === 'object' ? payload.matches : {};
   } catch {
     return {};
@@ -735,7 +747,8 @@ export async function syncRekordboxXml(xml, playlistName = 'Diaton Set', { signa
       body: JSON.stringify({ xml, playlist_name: playlistName }),
       signal: reqSignal,
     });
-    const payload = await response.json().catch(() => ({}));
+    const payload =
+      typeof response.json === 'function' ? await response.json().catch(() => ({})) : {};
     if (!response.ok) throw new Error(payload.error || hostReplied(response.status));
     return payload;
   } finally {
@@ -755,12 +768,26 @@ export async function rerankTransitions(anchor, candidates, { signal }: any = {}
       body: JSON.stringify({ anchor, candidates: list.slice(0, 20) }),
       signal: reqSignal,
     });
-    const payload = await response.json().catch(() => ({}));
+    const payload =
+      typeof response.json === 'function' ? await response.json().catch(() => ({})) : {};
     if (!response.ok) throw new Error(payload.error || hostReplied(response.status));
     return payload?.scores && typeof payload.scores === 'object' ? payload.scores : {};
   } finally {
     cleanup();
   }
+}
+
+/** Fast optional capability probe for Smart rank, Rekordbox library, and Transition recorder. */
+export async function helperCapabilities({ signal }: any = {}) {
+  const res = await testBridge({ signal, timeoutMs: 3000 });
+  const payload = res.payload || {};
+  const reachable = Boolean(payload.ok);
+  return {
+    reachable,
+    rekordboxAvailable: reachable && Boolean(payload.rekordbox_available),
+    decisionsAvailable: reachable && Boolean(payload.decisions_available),
+    recorderAvailable: reachable && Boolean(payload.recorder_available),
+  };
 }
 
 /** Check local transition recorder state/availability. Returns null when unreachable. */

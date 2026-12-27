@@ -27,6 +27,17 @@ class TestRecorderHelpers(unittest.TestCase):
         self.assertEqual(r["width"], 1000)
         self.assertEqual(r["height"], 502)
 
+    def test_recorder_available_requires_windows_capture_and_loopback(self):
+        with mock.patch.object(recorder.matcher, "find_ffmpeg", return_value="/usr/bin/ffmpeg"):
+            with mock.patch.object(recorder.os, "name", "posix"):
+                self.assertFalse(recorder.recorder_available())
+            with mock.patch.object(recorder.os, "name", "nt"), \
+                    mock.patch.object(recorder, "pyaudiowpatch_available", return_value=False):
+                self.assertFalse(recorder.recorder_available())
+            with mock.patch.object(recorder.os, "name", "nt"), \
+                    mock.patch.object(recorder, "pyaudiowpatch_available", return_value=True):
+                self.assertTrue(recorder.recorder_available())
+
     @unittest.skipUnless(recorder.pillow_available(), "Pillow is an optional recorder dependency")
     def test_render_story_card_assets_has_transparent_waveform_cutout(self):
         from PIL import Image
@@ -231,6 +242,77 @@ class TestRecordBridgeRoutes(unittest.TestCase):
                         self.assertEqual(st, 200)
                         self.assertEqual(stopped["state"], "idle")
             finally:
+                server.shutdown()
+                server.server_close()
+                app.close()
+
+    def test_live_job_progress_and_none_stderr_safety(self):
+        started_evt = threading.Event()
+        release_evt = threading.Event()
+
+        def slow_proc(url: str, *, progress_cb=None, **kwargs):
+            if progress_cb is not None:
+                progress_cb(
+                    {
+                        "stage": "downloading",
+                        "progress": 42,
+                        "bytes_done": 14_680_064,
+                        "bytes_total": 34_603_008,
+                    }
+                )
+            started_evt.set()
+            release_evt.wait(timeout=3.0)
+            out_file = Path(kwargs["download_root"]) / "Test [1].flac"
+            out_file.write_bytes(b"fLaC")
+            return {"status": "downloaded", "file": str(out_file), "format": "flac"}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = bridge.BridgeConfig(
+                token="",
+                local=True,
+                port=0,
+                download_root=Path(tmp),
+                db_path=Path(tmp) / "jobs.db",
+                allowed_origin="https://xpui.app.spotify.com",
+            )
+            app = bridge.BridgeApp(cfg, processor=slow_proc, start_worker=True)
+            handler_cls = bridge.make_handler(app)
+            server = bridge.ThreadingHTTPServer(("127.0.0.1", 0), handler_cls)
+            t = threading.Thread(target=server.serve_forever, daemon=True)
+            t.start()
+            port = server.server_address[1]
+            try:
+                # Verify pythonw.exe safety when sys.stderr is None on a logged POST route.
+                with mock.patch.object(bridge.sys, "stderr", None):
+                    st, queued = self._req(
+                        port,
+                        "POST",
+                        "/jobs",
+                        {"url": "https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT"},
+                    )
+                self.assertEqual(st, 202)
+                job_id = queued["id"]
+                self.assertTrue(started_evt.wait(timeout=2.0))
+
+                st, running = self._req(port, "GET", f"/jobs/{job_id}")
+                self.assertEqual(st, 200)
+                self.assertEqual(running["status"], "running")
+                self.assertEqual(running["stage"], "downloading")
+                self.assertEqual(running["progress"], 42)
+                self.assertEqual(running["bytes_done"], 14_680_064)
+                self.assertEqual(running["bytes_total"], 34_603_008)
+
+                release_evt.set()
+                for _ in range(40):
+                    _, done = self._req(port, "GET", f"/jobs/{job_id}")
+                    if done["status"] == "downloaded":
+                        break
+                    threading.Event().wait(0.02)
+                self.assertEqual(done["status"], "downloaded")
+                self.assertEqual(done["progress"], 100)
+                self.assertNotIn("bytes_done", done)
+            finally:
+                release_evt.set()
                 server.shutdown()
                 server.server_close()
                 app.close()

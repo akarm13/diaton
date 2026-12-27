@@ -466,8 +466,8 @@ function StepHelp({
         <p className="crate-setup__n">2. Restart it, so the new version is the one running</p>
         <CommandLine command={HELPER_RESTART_COMMAND} />
         <p className="crate-row__hint">
-          On Windows, or if you start the helper yourself, stop it and start it again instead (on
-          Windows, signing out and back in does that). Then choose Check again.
+          If you started the helper manually in a terminal instead of setup, stop it there and start
+          it again. Then choose Check again.
         </p>
       </div>
     );
@@ -598,6 +598,36 @@ function SetupChecklist({
           </div>
         );
       })}
+      {status.reachable ? (
+        <div className="crate-setup__caps" aria-label="Optional helper features">
+          {[
+            {
+              id: 'rekordbox',
+              label: 'Rekordbox library',
+              on: Boolean(status.payload?.rekordbox_available),
+            },
+            {
+              id: 'recorder',
+              label: 'Transition recorder',
+              on: Boolean(status.payload?.recorder_available),
+            },
+            {
+              id: 'decisions',
+              label: 'Smart rank AI',
+              on: Boolean(status.payload?.decisions_available),
+            },
+          ].map((cap) => (
+            <span
+              key={cap.id}
+              className={`crate-setup__cap${cap.on ? ' crate-setup__cap--on' : ''}`}
+              title={cap.on ? `${cap.label}: ready` : `${cap.label}: unavailable on this host`}
+            >
+              <span className="crate-setup__cap-dot" aria-hidden="true" />
+              <span>{cap.label}</span>
+            </span>
+          ))}
+        </div>
+      ) : null}
       <div className="crate-setup__actions">
         <button type="button" className="crate-btn crate-btn--ghost" onClick={refresh}>
           Check again

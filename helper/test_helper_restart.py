@@ -35,15 +35,21 @@ class TestHelperRestart(unittest.TestCase):
             "win32": self.root / "diaton-helper.vbs",
         }
         self.ran: list[list[str]] = []
+        self.spawned: list[list[str]] = []
         self.returncode = 0
 
         def run(command, **_):
             self.ran.append(list(command))
             return subprocess.CompletedProcess(command, self.returncode)
 
+        def popen(command, **_):
+            self.spawned.append(list(command))
+            return mock.MagicMock()
+
         for patcher in (
             mock.patch.object(diaton_helper, "autostart_paths", return_value=self.paths),
             mock.patch.object(diaton_helper.subprocess, "run", side_effect=run),
+            mock.patch.object(diaton_helper.subprocess, "Popen", side_effect=popen),
             mock.patch.object(diaton_helper.time, "sleep"),
             mock.patch.object(diaton_helper.os, "getuid", return_value=501, create=True),
         ):
@@ -73,13 +79,21 @@ class TestHelperRestart(unittest.TestCase):
             self.assertTrue(diaton_helper.restart_autostart())
         self.assertEqual(self.ran, [["systemctl", "--user", "restart", "diaton-helper.service"]])
 
+    def test_windows_stops_old_listener_and_relaunches_startup_vbs(self) -> None:
+        with self.on("win32"):
+            self.assertTrue(diaton_helper.restart_autostart(8787))
+        self.assertEqual(len(self.ran), 1)
+        self.assertEqual(self.ran[0][0], "powershell")
+        self.assertIn("8787", self.ran[0][-1])
+        self.assertEqual(self.spawned, [["wscript", str(self.paths["win32"])]])
+
     def test_nothing_is_run_when_autostart_is_not_set_up_or_cannot_restart(self) -> None:
         with self.on("darwin", installed=False):
             self.assertFalse(diaton_helper.restart_autostart())
-        # Windows autostart is a script that runs once at sign-in: there is no service to restart.
-        with self.on("win32"):
+        with self.on("win32", installed=False):
             self.assertFalse(diaton_helper.restart_autostart())
         self.assertEqual(self.ran, [])
+        self.assertEqual(self.spawned, [])
 
         with self.on("linux"):
             self.returncode = 1
@@ -105,11 +119,11 @@ class TestHelperRestart(unittest.TestCase):
         self.assertIn("nothing is answering", err)
 
     def test_restart_explains_what_to_do_without_autostart(self) -> None:
-        with self.on("win32"):
+        with self.on("win32", installed=False):
             code, _, err = self.restart(lambda _port: self.fail("nothing was restarted, so nothing to wait for"))
         self.assertEqual(code, 1)
         self.assertIn("diaton-helper run", err)
-        self.assertIn("sign out and back in", err)
+        self.assertIn("diaton-helper setup", err)
 
     def test_restart_is_a_command(self) -> None:
         args = diaton_helper.build_parser().parse_args(["restart"])

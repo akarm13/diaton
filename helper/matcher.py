@@ -1368,12 +1368,29 @@ async def _download_urls_aiohttp(
     cover_url: str | None = None,
     timeout: int = 300,
     connections: int = PARALLEL_RANGE_CONNECTIONS,
+    on_bytes: Callable[[int, int], None] | None = None,
 ) -> bytes | None:
     """Download a single stream via parallel HTTP Range requests or multi-URL DASH concurrently."""
     import aiohttp  # type: ignore[import-not-found]
     import asyncio
 
     write_lock = threading.Lock()
+    bytes_written = 0
+    last_emit = 0.0
+
+    def record_chunk(n_bytes: int, total: int) -> None:
+        nonlocal bytes_written, last_emit
+        if n_bytes <= 0 or on_bytes is None:
+            return
+        bytes_written += n_bytes
+        now_t = time.monotonic()
+        if (total > 0 and bytes_written >= total) or (now_t - last_emit >= 0.10):
+            last_emit = now_t
+            try:
+                on_bytes(bytes_written, total)
+            except Exception:
+                pass
+
     connector = aiohttp.TCPConnector(limit=max(4, connections + 4), ttl_dns_cache=300)
     client_timeout = aiohttp.ClientTimeout(
         total=max(30, timeout),
@@ -1417,10 +1434,13 @@ async def _download_urls_aiohttp(
                                 total_bytes = int(m.group(1))
                         elif probe.status == 200:
                             probed_full = True
+                            cl_raw = probe.headers.get("Content-Length") or ""
+                            cl_total = int(cl_raw) if cl_raw.isdigit() else 0
                             pos = 0
                             async for chunk in probe.content.iter_chunked(STREAM_CHUNK_BYTES):
                                 _pwrite_all(fd, chunk, pos, write_lock)
                                 pos += len(chunk)
+                                record_chunk(len(chunk), cl_total)
                         else:
                             raise RuntimeError(f"Tidal CDN returned HTTP {probe.status}")
 
@@ -1460,6 +1480,7 @@ async def _download_urls_aiohttp(
                                                     chunk = chunk[: (hi + 1 - cur)]
                                                 _pwrite_all(fd, chunk, cur, write_lock)
                                                 cur += len(chunk)
+                                                record_chunk(len(chunk), total_bytes)
                                         if cur == hi + 1:
                                             return
                                         last_err = RuntimeError(
@@ -1488,11 +1509,14 @@ async def _download_urls_aiohttp(
                                         f"Tidal CDN returned HTTP {resp.status}"
                                     )
                                 pos = 0
+                                cl_raw = resp.headers.get("Content-Length") or ""
+                                cl_total = int(cl_raw) if cl_raw.isdigit() else total_bytes
                                 async for chunk in resp.content.iter_chunked(
                                     STREAM_CHUNK_BYTES
                                 ):
                                     _pwrite_all(fd, chunk, pos, write_lock)
                                     pos += len(chunk)
+                                    record_chunk(len(chunk), cl_total)
                 else:
                     # Multi-URL MPEG-DASH stream: fetch up to `connections` segments concurrently
                     # while writing strictly in segment index order with bounded in-flight RAM.
@@ -1502,9 +1526,12 @@ async def _download_urls_aiohttp(
                     ready_segments: dict[int, bytes] = {}
                     next_index = 0
                     file_pos = 0
+                    total_segs = len(urls)
+                    done_segs = 0
+                    fetched_bytes = 0
 
                     async def fetch_segment(idx: int, seg_url: str) -> None:
-                        nonlocal next_index, file_pos
+                        nonlocal next_index, file_pos, done_segs, fetched_bytes, last_emit
                         await slot_sem.acquire()
                         data: bytes | None = None
                         last_err: Exception | None = None
@@ -1527,6 +1554,21 @@ async def _download_urls_aiohttp(
                             raise RuntimeError(
                                 f"Failed downloading DASH segment {idx}: {last_err}"
                             )
+                        done_segs += 1
+                        fetched_bytes += len(data)
+                        if on_bytes is not None:
+                            now_t = time.monotonic()
+                            if done_segs >= total_segs or (now_t - last_emit >= 0.10):
+                                last_emit = now_t
+                                est_total = (
+                                    int(round(fetched_bytes * (total_segs / float(done_segs))))
+                                    if done_segs > 0
+                                    else 0
+                                )
+                                try:
+                                    on_bytes(fetched_bytes, max(fetched_bytes, est_total))
+                                except Exception:
+                                    pass
                         async with flush_lock:
                             ready_segments[idx] = data
                             while next_index in ready_segments:
@@ -1555,10 +1597,32 @@ def _download_urls_stdlib(
     cover_url: str | None = None,
     timeout: int = 300,
     connections: int = PARALLEL_RANGE_CONNECTIONS,
+    on_bytes: Callable[[int, int], None] | None = None,
 ) -> bytes | None:
     """Stdlib ThreadPoolExecutor parallel Range / DASH fallback when aiohttp is unavailable."""
     per_req_timeout = max(15, min(60, timeout))
     write_lock = threading.Lock()
+    prog_lock = threading.Lock()
+    bytes_written = 0
+    last_emit = 0.0
+
+    def record_chunk(n_bytes: int, total: int) -> None:
+        nonlocal bytes_written, last_emit
+        if n_bytes <= 0 or on_bytes is None:
+            return
+        emit_args: tuple[int, int] | None = None
+        with prog_lock:
+            bytes_written += n_bytes
+            now_t = time.monotonic()
+            if (total > 0 and bytes_written >= total) or (now_t - last_emit >= 0.10):
+                last_emit = now_t
+                emit_args = (bytes_written, total)
+        if emit_args is not None:
+            try:
+                on_bytes(*emit_args)
+            except Exception:
+                pass
+
     fd = os.open(str(dest_path), os.O_CREAT | os.O_RDWR | os.O_TRUNC, 0o644)
     try:
         with concurrent.futures.ThreadPoolExecutor(
@@ -1589,6 +1653,8 @@ def _download_urls_stdlib(
                             total_bytes = int(m.group(1))
                     elif probe.status == 200:
                         streamed = True
+                        cl_raw = probe.headers.get("Content-Length") or ""
+                        cl_total = int(cl_raw) if cl_raw.isdigit() else 0
                         pos = 0
                         while True:
                             chunk = probe.read(STREAM_CHUNK_BYTES)
@@ -1596,6 +1662,7 @@ def _download_urls_stdlib(
                                 break
                             _pwrite_all(fd, chunk, pos, write_lock)
                             pos += len(chunk)
+                            record_chunk(len(chunk), cl_total)
 
                 if not streamed:
                     if total_bytes > MIN_PARALLEL_RANGE_BYTES:
@@ -1634,6 +1701,7 @@ def _download_urls_stdlib(
                                                 chunk = chunk[: (hi + 1 - cur)]
                                             _pwrite_all(fd, chunk, cur, write_lock)
                                             cur += len(chunk)
+                                            record_chunk(len(chunk), total_bytes)
                                     if cur == hi + 1:
                                         return
                                 except Exception as exc:
@@ -1651,6 +1719,8 @@ def _download_urls_stdlib(
                         with urllib.request.urlopen(
                             single_url, timeout=per_req_timeout
                         ) as resp:
+                            cl_raw = resp.headers.get("Content-Length") or ""
+                            cl_total = int(cl_raw) if cl_raw.isdigit() else total_bytes
                             pos = 0
                             while True:
                                 chunk = resp.read(STREAM_CHUNK_BYTES)
@@ -1658,6 +1728,7 @@ def _download_urls_stdlib(
                                     break
                                 _pwrite_all(fd, chunk, pos, write_lock)
                                 pos += len(chunk)
+                                record_chunk(len(chunk), cl_total)
             else:
                 def _fetch_seg(seg_url: str) -> bytes:
                     last_err: Exception | None = None
@@ -1674,9 +1745,12 @@ def _download_urls_stdlib(
                     raise RuntimeError(f"Failed DASH segment download: {last_err}")
 
                 pos = 0
-                for seg_bytes in pool.map(_fetch_seg, urls):
+                total_segs = len(urls)
+                for seg_idx, seg_bytes in enumerate(pool.map(_fetch_seg, urls), start=1):
                     _pwrite_all(fd, seg_bytes, pos, write_lock)
                     pos += len(seg_bytes)
+                    est_total = int(round(pos * (total_segs / float(seg_idx))))
+                    record_chunk(len(seg_bytes), max(pos, est_total))
 
             return cover_future.result() if cover_future is not None else None
     finally:
@@ -1846,6 +1920,7 @@ def download_stream_direct(
     tidal_client: TidalClient | None = None,
     raw_track: dict[str, Any] | None = None,
     connections: int = PARALLEL_RANGE_CONNECTIONS,
+    progress_cb: Callable[[dict[str, Any]], None] | None = None,
 ) -> Path:
     """Download a Tidal track directly using parallel HTTP Range / concurrent DASH requests."""
     import asyncio
@@ -1873,6 +1948,20 @@ def download_stream_direct(
     urls, _codecs, default_ext = parse_stream_manifest(playback_info)
     stem = format_direct_track_stem(raw_track, tidal_id)
     cover_url = _cover_art_url(raw_track)
+    needs_transcode = output_format in TRANSCODE_FORMATS
+    dl_span = 76.0 if needs_transcode else 86.0
+    if progress_cb is not None:
+        progress_cb({"stage": "downloading", "progress": 8})
+
+    def _on_bytes(done: int, total: int) -> None:
+        if progress_cb is None:
+            return
+        payload: dict[str, Any] = {"stage": "downloading", "bytes_done": done}
+        if total > 0:
+            ratio = max(0.0, min(1.0, float(done) / float(total)))
+            payload["bytes_total"] = total
+            payload["progress"] = int(round(8.0 + ratio * dl_span))
+        progress_cb(payload)
 
     fd, tmp_name = tempfile.mkstemp(prefix=".crate-dl-", suffix=".part", dir=str(root))
     os.close(fd)
@@ -1892,6 +1981,7 @@ def download_stream_direct(
                     cover_url=cover_url,
                     timeout=timeout,
                     connections=connections,
+                    on_bytes=_on_bytes,
                 )
             )
         else:
@@ -1901,6 +1991,7 @@ def download_stream_direct(
                 cover_url=cover_url,
                 timeout=timeout,
                 connections=connections,
+                on_bytes=_on_bytes,
             )
 
         if not tmp_path.is_file() or tmp_path.stat().st_size == 0:
@@ -1959,6 +2050,7 @@ def download_with_tiddl(
     output_format: str = "flac",
     tidal_client: TidalClient | None = None,
     raw_track: dict[str, Any] | None = None,
+    progress_cb: Callable[[dict[str, Any]], None] | None = None,
 ) -> tuple[Path, bool]:
     """Download a Tidal track into download_root (16-way parallel direct stream, tiddl CLI fallback)."""
     root = Path(download_root).resolve()
@@ -2002,13 +2094,15 @@ def download_with_tiddl(
                 output_format=output_format,
                 tidal_client=tidal_client,
                 raw_track=raw_track,
+                progress_cb=progress_cb,
             )
             return (direct_path, False)
         except Exception as exc:
             direct_error = exc
-            sys.stderr.write(
-                f"diaton-helper: direct parallel stream failed for {tidal_id} ({exc}); falling back to tiddl CLI\n"
-            )
+            if sys.stderr is not None:
+                sys.stderr.write(
+                    f"diaton-helper: direct parallel stream failed for {tidal_id} ({exc}); falling back to tiddl CLI\n"
+                )
 
     tiddl_bin = find_tiddl()
     if not tiddl_bin:
@@ -2066,6 +2160,7 @@ def _postprocess_result(
     output_format: str,
     download_root: Path,
     timeout: int,
+    progress_cb: Callable[[dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
     """Apply optional AIFF transcode, ffprobe verification, duration-drift check, and DJ tagging."""
     if result.get("status") not in {"downloaded", "exists"} or not result.get("file"):
@@ -2081,6 +2176,8 @@ def _postprocess_result(
         return {"status": "error", "error": "downloaded file is outside download root"}
 
     if output_format in TRANSCODE_FORMATS:
+        if progress_cb is not None:
+            progress_cb({"stage": "converting", "progress": 88})
         source_path = file_path
         try:
             file_path = transcode_audio(
@@ -2104,6 +2201,8 @@ def _postprocess_result(
         result["format"] = output_format
 
     # A file that was already there keeps whatever its owner has written into it since.
+    if progress_cb is not None:
+        progress_cb({"stage": "tagging", "progress": 96})
     tag_outcome = tag_audio_file(
         file_path, metadata, overwrite=result.get("status") != "exists"
     )
@@ -2145,6 +2244,7 @@ def process_download(
     music_py: str = "",
     timeout: int = 300,
     tidal_client: TidalClient | None = None,
+    progress_cb: Callable[[dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
     """Match, download, verify, optionally transcode, and DJ-tag a Spotify or Tidal track."""
     fmt = (output_format or "flac").strip().lower()
@@ -2155,6 +2255,8 @@ def process_download(
 
     # 1. Compatibility mode when TIDDL_MUSIC_PY / MUSIC_PY is explicitly configured and exists.
     if music_py and os.path.exists(music_py):
+        if progress_cb is not None:
+            progress_cb({"stage": "downloading", "progress": 10})
         result = run_music_py(music_py, url, timeout=timeout)
         if result.get("status") == "needs_selection" and isinstance(result.get("candidates"), list):
             result["candidates"] = [format_candidate(c) for c in result["candidates"]]
@@ -2164,9 +2266,12 @@ def process_download(
             output_format=fmt,
             download_root=download_root,
             timeout=timeout,
+            progress_cb=progress_cb,
         )
 
     # 2. Built-in self-contained matcher & tiddl downloader.
+    if progress_cb is not None:
+        progress_cb({"stage": "matching", "progress": 4})
     client = tidal_client or TidalClient()
     tidal_match = TIDAL_TRACK_ID_RE.match(url)
     chosen: dict[str, Any] | None = None
@@ -2238,6 +2343,7 @@ def process_download(
             output_format=fmt,
             tidal_client=client,
             raw_track=chosen_raw,
+            progress_cb=progress_cb,
         )
     except subprocess.TimeoutExpired:
         return {"status": "error", "error": f"download timed out after {timeout}s"}
@@ -2272,4 +2378,5 @@ def process_download(
         output_format=fmt,
         download_root=download_root,
         timeout=timeout,
+        progress_cb=progress_cb,
     )

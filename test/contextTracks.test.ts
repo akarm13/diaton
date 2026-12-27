@@ -17,7 +17,7 @@ import {
   setMemoryCacheLimit,
   trackDb,
 } from '../src/data/trackCache.ts';
-import { hydrateCandidate, tracksLeftOut } from '../src/setbuilder/setlist.ts';
+import { hydrateCandidate, tracksLeftOut } from '../src/setbuilder/setlist.tsx';
 import { resetMetadataState } from '../src/spotify/metadata.ts';
 
 function makeTrackItems(start, count) {

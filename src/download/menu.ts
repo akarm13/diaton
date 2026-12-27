@@ -447,9 +447,30 @@ export function chooseCandidate(job, { expectedDurationMs = null, signal = null 
   });
 }
 
+const HELPER_STAGE_LABELS: Record<string, string> = {
+  matching: 'Matching on Tidal',
+  downloading: 'Downloading',
+  converting: 'Converting audio',
+  tagging: 'Tagging metadata',
+};
+
+function mapHelperSubstage(rawStage: any): string {
+  if (typeof rawStage !== 'string' || !rawStage) return '';
+  return HELPER_STAGE_LABELS[rawStage] || '';
+}
+
 async function runJob(
   url,
-  { folder, metadata, format, signal, deliverOpts, quiet = false, onStage }: any = {},
+  {
+    folder,
+    metadata,
+    format,
+    signal,
+    deliverOpts,
+    quiet = false,
+    onStage,
+    onJobProgress,
+  }: any = {},
 ) {
   const queued = await createJob(url, {
     metadata,
@@ -458,6 +479,7 @@ async function runJob(
   });
   const jobId = queued?.id;
   onStage?.('Queued');
+  onJobProgress?.({ substage: '', progress: null, bytesDone: null, bytesTotal: null });
   if (!quiet) notify(`Queued download (${String(jobId || '').slice(0, 6)})…`);
 
   let job;
@@ -465,9 +487,21 @@ async function runJob(
     job = await waitForJob(jobId, {
       signal,
       onUpdate: (update) => {
-        if (update?.status === 'queued') onStage?.('Queued');
-        else if (update?.status === 'running') onStage?.('Downloading');
-        else if (update?.status === 'needs_selection') onStage?.('Waiting for version choice');
+        if (update?.status === 'queued') {
+          onStage?.('Queued');
+          onJobProgress?.({ substage: '', progress: null, bytesDone: null, bytesTotal: null });
+        } else if (update?.status === 'running') {
+          onStage?.('Downloading');
+          onJobProgress?.({
+            substage: mapHelperSubstage(update.stage),
+            progress: typeof update.progress === 'number' ? update.progress : null,
+            bytesDone: typeof update.bytes_done === 'number' ? update.bytes_done : null,
+            bytesTotal: typeof update.bytes_total === 'number' ? update.bytes_total : null,
+          });
+        } else if (update?.status === 'needs_selection') {
+          onStage?.('Waiting for version choice');
+          onJobProgress?.({ substage: '', progress: null, bytesDone: null, bytesTotal: null });
+        }
       },
     });
   } catch (error: any) {
@@ -509,6 +543,7 @@ async function runJob(
 
     if (CONFIG.saveToDevice) {
       onStage?.('Saving to folder');
+      onJobProgress?.({ substage: '', progress: 98 });
       const delivery = await deliver(job, { folder, signal, quiet, ...deliverOpts });
       return { outcome: delivery.method === 'skipped' ? 'skipped' : 'saved', job, delivery };
     }
@@ -529,6 +564,7 @@ async function downloadOne(
     deliverOpts,
     quiet = false,
     onStage,
+    onJobProgress,
   }: any = {},
 ) {
   const result = await runJob(spotifyTrackUrl(uri), {
@@ -539,11 +575,13 @@ async function downloadOne(
     deliverOpts,
     quiet,
     onStage,
+    onJobProgress,
   });
   if (result.outcome === 'saved' || result.outcome === 'skipped') return result.outcome;
 
   if (result.outcome === 'needs_selection') {
     onStage?.('Waiting for version choice');
+    onJobProgress?.({ substage: '', progress: null, bytesDone: null, bytesTotal: null });
     const picker = chooseCandidateFn ?? chooseCandidate;
     const tidalId = await picker(result.job, {
       expectedDurationMs: metadata?.duration_ms ?? null,
@@ -565,6 +603,7 @@ async function downloadOne(
       deliverOpts,
       quiet,
       onStage,
+      onJobProgress,
     });
     if (picked.outcome === 'saved' || picked.outcome === 'skipped') return picked.outcome;
 
@@ -645,7 +684,7 @@ export async function downloadTracks(
   return enqueueDownloadBatch(items, {
     signal,
     onProgress,
-    runner: async (item, { signal: itemSignal, getBatchTotal, setStage }) => {
+    runner: async (item, { signal: itemSignal, getBatchTotal, setStage, setJobProgress }) => {
       try {
         return await downloadOne(item.uri, {
           folder: item.folder,
@@ -656,6 +695,7 @@ export async function downloadTracks(
           deliverOpts: item.deliverOpts,
           quiet: getBatchTotal() > 1,
           onStage: setStage,
+          onJobProgress: setJobProgress,
         });
       } catch (error: any) {
         if (error?.name === 'AbortError' || itemSignal?.aborted) throw error;

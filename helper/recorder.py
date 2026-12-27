@@ -72,7 +72,7 @@ def pyaudiowpatch_available() -> bool:
 
 
 def recorder_available() -> bool:
-    return bool(matcher.find_ffmpeg() and (os.name != "nt" or pyaudiowpatch_available()))
+    return bool(os.name == "nt" and matcher.find_ffmpeg() and pyaudiowpatch_available())
 
 
 def clips_dir(download_root: Path | None = None) -> Path:

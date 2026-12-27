@@ -1,5 +1,14 @@
 # Changelog
 
+## v2.3.0
+
+### Live download progress bar, cover art, On disk badges & React Set Planner
+
+- Added a live Spotify-green download progress bar (`0–100%` determinate fill + indeterminate pulse fallback), stage telemetry (`Matching on Tidal`, `Downloading`, `Converting audio`, `Tagging metadata`), `MB / MB` transfer readouts, and active tracklist row highlighting across the floating download pill and drawer footer, driven by in-memory byte and DASH segment callbacks in `diaton-helper` with zero SQLite write thrashing.
+- Migrated Set Planner (`src/setbuilder/setlist.tsx`) to `Spicetify.React`, adding `36×36` album cover art thumbnails, `On disk` local ownership badges (matching `~/Music/Diaton` and Rekordbox `master.db`), `Download N missing` filtering (`All on disk` when complete), 1-click `Hear mix` seam transition previews, and a compact `Export ▾` popover menu shared with Set Builder so drawer footers drop from 3 rows to 2.
+- Aligned sticky Settings tabs to Spotify's `#282828` modal backdrop, gated Set Builder's `Smart rank` button on `decisions_available: true`, surfaced optional helper capabilities (`Rekordbox library`, `Transition recorder`, `Smart rank AI`) in `Settings → Downloads`, and gated `Edit transition` recorder controls on active platform capture support.
+- Promoted `pillow`, `pyrekordbox`, and Windows `pyaudiowpatch` into default `diaton-helper` dependencies so standard `uv tool install` upgrades never strip Story Card, Rekordbox, or WASAPI loopback support, added Windows support to `diaton-helper restart`, and guarded `sys.stderr` writes for windowless `pythonw.exe` hosts.
+
 ## v2.2.0
 
 ### Transition recorder, Rekordbox 6/7 bridge & Gemini Decision 1 ranking

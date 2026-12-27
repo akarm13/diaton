@@ -135,7 +135,19 @@ export interface RowTrackMeta {
   title: string;
   artist: string;
   album: string;
+  cover?: string;
   duration_ms: number | null;
+}
+
+function normalizeRowCover(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const s = raw.trim();
+  if (!s) return '';
+  if (s.startsWith('spotify:image:')) {
+    const hex = s.slice('spotify:image:'.length).trim();
+    return hex ? `https://i.scdn.co/image/${hex}` : '';
+  }
+  return s;
 }
 
 function extractMetaFromObject(candidate: any): RowTrackMeta | null {
@@ -162,7 +174,14 @@ function extractMetaFromObject(candidate: any): RowTrackMeta | null {
         : '';
   const rawDur = obj.duration?.milliseconds ?? obj.duration_ms ?? null;
   const duration_ms = Number.isFinite(rawDur) && rawDur > 0 ? Number(rawDur) : null;
-  return { title, artist, album, duration_ms };
+  const images = obj.album?.images ?? obj.album?.coverArt?.sources ?? obj.images ?? [];
+  const imgEntry = Array.isArray(images) && images.length > 0 ? images[images.length - 1] : null;
+  const cover =
+    normalizeRowCover(obj.cover) ||
+    normalizeRowCover(imgEntry?.url ?? imgEntry?.uri) ||
+    normalizeRowCover(obj.album?.cover?.uri) ||
+    '';
+  return { title, artist, album, ...(cover ? { cover } : {}), duration_ms };
 }
 
 function searchFiberForMeta(root: Record<string, any>): RowTrackMeta | null {
@@ -240,9 +259,11 @@ export function getRowTrackMeta(row: any): RowTrackMeta | null {
     .filter(Boolean)
     .join(', ');
   const album = row.querySelector?.('a[href*="/album/"]')?.textContent?.trim() || '';
+  const imgEl = row.querySelector?.('img');
+  const cover = normalizeRowCover(imgEl?.currentSrc || imgEl?.src || imgEl?.getAttribute?.('src'));
 
   if (!title && !artist && !album) return null;
-  return { title, artist, album, duration_ms: null };
+  return { title, artist, album, ...(cover ? { cover } : {}), duration_ms: null };
 }
 
 function rowDataUri(row: any): string | null {

@@ -11,11 +11,16 @@ let modalRoot: Root | null = null;
 
 const storage = new Map<string, string>();
 
+function demoArtDataUri([c1, c2]: [string, string]): string {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="72" height="72" viewBox="0 0 72 72"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="${c1}"/><stop offset="100%" stop-color="${c2}"/></linearGradient></defs><rect width="72" height="72" fill="url(#g)"/><circle cx="36" cy="36" r="17" fill="none" stroke="rgba(255,255,255,0.22)" stroke-width="1.5"/><circle cx="36" cy="36" r="4" fill="rgba(0,0,0,0.28)"/></svg>`;
+  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+}
+
 const contents = TRACKS.map((track) => ({
   uri: uriOf(track),
   name: track.title,
   artists: [{ name: track.artist }],
-  album: { name: track.album },
+  album: { name: track.album, images: [{ url: demoArtDataUri(track.art), width: 72, height: 72 }] },
 }));
 
 (globalThis as any).Spicetify = {

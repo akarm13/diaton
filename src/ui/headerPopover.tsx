@@ -3,7 +3,7 @@ import { CONFIG } from '../config.ts';
 import { trackDb } from '../data/trackCache.ts';
 import { mixesWith } from '../music/mixing.ts';
 import { camelotFromKey, keyFromCamelot, keyName } from '../music/theory.ts';
-import { openSetPlanner } from '../setbuilder/setlist.ts';
+import { openSetPlanner } from '../setbuilder/setlist.tsx';
 import { parseTrackId } from '../spotify/uri.ts';
 import {
   clearFilter,

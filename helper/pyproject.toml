@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "diaton-helper"
-version = "2.2.0"
+version = "2.3.0"
 description = "Audio downloads for Diaton, the Spicetify extension: runs tiddl on your own machine."
 readme = { text = "See https://github.com/akarm13/diaton/blob/main/docs/HELPER.md", content-type = "text/plain" }
 license = "MIT"
@@ -12,6 +12,9 @@ requires-python = ">=3.13"
 dependencies = [
   "tiddl>=3.4,<4",
   "mutagen>=1.47",
+  "pillow>=10.0",
+  "pyrekordbox>=0.4",
+  "pyaudiowpatch>=0.2.12; sys_platform == 'win32'",
 ]
 
 [project.scripts]

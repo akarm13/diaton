@@ -38,7 +38,7 @@ const {
   queueTracks,
   resolvePlannerTracks,
   saveAsNewPlaylist,
-} = await import('../src/setbuilder/setlist.ts');
+} = await import('../src/setbuilder/setlist.tsx');
 const { clearContextCache } = await import('../src/spotify/contextTracks.ts');
 
 /** Minimal zero-dep DOM shim for exercising drawer, modal, builder, and setlist code in Node. */
@@ -1261,7 +1261,7 @@ test('setlist.ts: multi-select resolves only selected tracks, 3-arc planner + ou
   const createdPlaylists = [];
   const addedToPlaylists = [];
 
-  const { document } = installGlobals(t, {
+  const { document } = installReactGlobals(t, {
     Spicetify: {
       showNotification: () => {},
       Platform: {
@@ -1342,23 +1342,29 @@ test('setlist.ts: multi-select resolves only selected tracks, 3-arc planner + ou
   assert.equal(restored.ordered.length, 4);
 
   // End-to-end openSetPlanner renders seams and rough-seam marker in drawer.
-  await openSetPlanner(['spotify:track:s1']);
+  await act(async () => {
+    await openSetPlanner(['spotify:track:s1']);
+  });
   assert.equal(isDrawerOpen(), true);
   assert.ok(document.querySelectorAll('.crate-drawer__seam').length === 3);
   assert.ok(document.querySelectorAll('.crate-drawer__seam--rough').length >= 1);
 
-  // An arc pill reorders and rebuilds the list; keyboard focus stays on that pill.
+  // An arc pill reorders via React reconciliation in place; keyboard focus stays on that pill.
   const arcPill = () =>
-    document
-      .querySelectorAll('[data-crate-focus]')
-      .find((n) => n.dataset.crateFocus === 'arc:warmup-peak');
+    Array.from(document.querySelectorAll<HTMLElement>('[data-crate-focus]')).find(
+      (n) => n.dataset.crateFocus === 'arc:warmup-peak',
+    )!;
   const pressed = arcPill();
   pressed.focus();
-  pressed.click();
-  assert.notEqual(arcPill(), pressed);
+  await act(async () => {
+    pressed.click();
+  });
+  assert.equal(arcPill(), pressed);
   assert.equal(document.activeElement, arcPill());
   assert.equal(arcPill().getAttribute('aria-pressed'), 'true');
-  closeDrawer();
+  await act(async () => {
+    closeDrawer();
+  });
 
   // Non-destructive playlist save creates a NEW playlist and only adds to that new URI.
   const newUri = await saveAsNewPlaylist('Diaton Set (Smooth)', [
@@ -1591,7 +1597,7 @@ test('setlist.ts: rows move by keyboard and by drag with focus on the moved row,
   const added = [];
   let clipboard = '';
   const names = ['m1', 'm2', 'm3', 'm4', 'm5'];
-  const { document } = installGlobals(t, {
+  const { win, document } = installReactGlobals(t, {
     navigator: {
       clipboard: {
         writeText: async (text) => {
@@ -1649,26 +1655,44 @@ test('setlist.ts: rows move by keyboard and by drag with focus on the moved row,
   });
 
   const byKey = (key) =>
-    document.querySelectorAll('[data-crate-focus]').find((n) => n.dataset.crateFocus === key);
-  const rows = () => document.querySelectorAll('.crate-plan__row');
-  const shown = () => rows().map((row) => row.dataset.crateFocus.replace('row:spotify:track:', ''));
-  const status = () => document.querySelector('.crate-picker__hint').textContent;
+    Array.from(document.querySelectorAll<HTMLElement>('[data-crate-focus]')).find(
+      (n) => n.dataset.crateFocus === key,
+    ) as any;
+  const rows = () => Array.from(document.querySelectorAll<HTMLElement>('.crate-plan__row'));
+  const shown = () =>
+    rows().map((row) => row.dataset.crateFocus!.replace('row:spotify:track:', ''));
+  const status = () => document.querySelector('.crate-picker__hint')!.textContent || '';
   const roughSeams = () => document.querySelectorAll('.crate-drawer__seam--rough').length;
-  const seamText = () => document.querySelectorAll('.crate-drawer__seam').map((n) => n.textContent);
-  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+  const seamText = () =>
+    Array.from(document.querySelectorAll('.crate-drawer__seam')).map((n) => n.textContent || '');
+  const settle = () =>
+    act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  const keyEv = (key: string, altKey = false) =>
+    new win.KeyboardEvent('keydown', { key, altKey, bubbles: true, cancelable: true }) as any;
+  const ptrEv = (type: string, clientY: number) =>
+    Object.assign(new win.Event(type, { bubbles: true, cancelable: true }), {
+      button: 0,
+      pointerId: 1,
+      clientY,
+    }) as any;
   const layOutRows = () =>
-    rows().forEach((row, index) => {
+    rows().forEach((row: any, index) => {
       row.getBoundingClientRect = () => ({ top: index * 40, height: 40 });
     });
 
   // Opened from m1, so m1 is pinned as the start and says so.
-  await openSetPlanner(['spotify:track:m1']);
+  await act(async () => {
+    await openSetPlanner(['spotify:track:m1']);
+  });
+  await settle();
   assert.deepEqual(shown(), ['m1', 'm2', 'm3', 'm4', 'm5']);
   assert.match(status(), /5 tracks · ~\d+m · 125 BPM · every transition mixes/);
   assert.equal(roughSeams(), 0);
   assert.equal(byKey('start:spotify:track:m1').getAttribute('aria-pressed'), 'true');
-  assert.match(rows()[0].getAttribute('aria-label'), /start of the set/);
-  assert.equal(rows()[0].querySelector('.crate-plan__flag').textContent, 'Start');
+  assert.match(rows()[0].getAttribute('aria-label') || '', /start of the set/);
+  assert.equal(rows()[0].querySelector('.crate-plan__flag')!.textContent, 'Start');
   assert.equal(byKey('reorder'), undefined, 'nothing to re-order until something is moved');
 
   // Keyboard: Alt+Up on the focused row moves it; the row is reachable and says how.
@@ -1677,11 +1701,15 @@ test('setlist.ts: rows move by keyboard and by drag with focus on the moved row,
   assert.equal(row.getAttribute('aria-keyshortcuts'), 'Alt+ArrowUp Alt+ArrowDown');
   row.focus();
   const before = seamText();
-  const event = row.dispatchEvent({ type: 'keydown', key: 'ArrowUp', altKey: true });
-  assert.equal(event.defaultPrevented, true);
+  let firstEv: any;
+  await act(async () => {
+    firstEv = keyEv('ArrowUp', true);
+    row.dispatchEvent(firstEv);
+  });
+  assert.equal(firstEv.defaultPrevented, true);
   assert.deepEqual(shown(), ['m1', 'm2', 'm3', 'm5', 'm4']);
-  // Focus is on the moved row: a new node, the same track.
-  assert.notEqual(byKey('row:spotify:track:m5'), row);
+  // Keyed React reconciliation preserves the row node and keeps focus on it.
+  assert.equal(byKey('row:spotify:track:m5'), row);
   assert.equal(document.activeElement, byKey('row:spotify:track:m5'));
   // Announced in the live status line, and the seams are scored again.
   assert.match(status(), /Title m5 moved to 4 of 5/);
@@ -1689,7 +1717,9 @@ test('setlist.ts: rows move by keyboard and by drag with focus on the moved row,
 
   // Twice more: now 11A sits between the two 8A tracks, which is two clashes, counted at once.
   for (let i = 0; i < 2; i += 1) {
-    byKey('row:spotify:track:m5').dispatchEvent({ type: 'keydown', key: 'ArrowUp', altKey: true });
+    await act(async () => {
+      byKey('row:spotify:track:m5').dispatchEvent(keyEv('ArrowUp', true));
+    });
   }
   assert.deepEqual(shown(), ['m1', 'm5', 'm2', 'm3', 'm4']);
   assert.equal(document.activeElement, byKey('row:spotify:track:m5'));
@@ -1697,54 +1727,67 @@ test('setlist.ts: rows move by keyboard and by drag with focus on the moved row,
   assert.equal(roughSeams(), 2);
   assert.match(seamText()[0], /^key clash · /);
   // It cannot pass the pinned start, and a plain arrow or a key on a row button does not move it.
-  byKey('row:spotify:track:m5').dispatchEvent({ type: 'keydown', key: 'ArrowUp', altKey: true });
-  byKey('row:spotify:track:m5').dispatchEvent({ type: 'keydown', key: 'ArrowDown' });
-  byKey('row:spotify:track:m5').dispatchEvent({
-    type: 'keydown',
-    key: 'ArrowDown',
-    altKey: true,
-    target: byKey('lock:spotify:track:m5'),
+  await act(async () => {
+    byKey('row:spotify:track:m5').dispatchEvent(keyEv('ArrowUp', true));
+    byKey('row:spotify:track:m5').dispatchEvent(keyEv('ArrowDown', false));
+    byKey('lock:spotify:track:m5').dispatchEvent(keyEv('ArrowDown', true));
   });
   assert.deepEqual(shown(), ['m1', 'm5', 'm2', 'm3', 'm4']);
   // The pinned row does not move at all.
-  byKey('row:spotify:track:m1').dispatchEvent({ type: 'keydown', key: 'ArrowDown', altKey: true });
+  await act(async () => {
+    byKey('row:spotify:track:m1').dispatchEvent(keyEv('ArrowDown', true));
+  });
   assert.deepEqual(shown(), ['m1', 'm5', 'm2', 'm3', 'm4']);
 
   // The arc pills still select an arc, but the hand-made order stays and the panel says why.
-  byKey('arc:peak-cooldown').click();
+  await act(async () => {
+    byKey('arc:peak-cooldown').click();
+  });
   assert.equal(byKey('arc:peak-cooldown').getAttribute('aria-pressed'), 'true');
   assert.deepEqual(shown(), ['m1', 'm5', 'm2', 'm3', 'm4']);
   assert.match(
-    document.querySelector('.crate-plan__notice').textContent,
+    document.querySelector('.crate-plan__notice')!.textContent || '',
     /moved tracks by hand.*Peak → Cooldown/,
   );
   assert.ok(byKey('reorder'));
 
   // Lock m5 where it is: focus stays on the lock button and the row carries the flag.
   byKey('lock:spotify:track:m5').focus();
-  byKey('lock:spotify:track:m5').click();
+  await act(async () => {
+    byKey('lock:spotify:track:m5').click();
+  });
   assert.equal(document.activeElement, byKey('lock:spotify:track:m5'));
   assert.equal(byKey('lock:spotify:track:m5').getAttribute('aria-pressed'), 'true');
-  assert.match(byKey('row:spotify:track:m5').getAttribute('aria-label'), /locked$/);
+  assert.match(byKey('row:spotify:track:m5').getAttribute('aria-label') || '', /locked$/);
   assert.equal(played.length, 0, 'a tool is not a click on the row');
 
   // Drag m4 (last) upwards. A press that does not travel is not a drag.
   layOutRows();
   const dragged = byKey('row:spotify:track:m4');
-  dragged.dispatchEvent({ type: 'pointerdown', button: 0, pointerId: 1, clientY: 170 });
-  dragged.dispatchEvent({ type: 'pointermove', pointerId: 1, clientY: 168 });
+  await act(async () => {
+    dragged.dispatchEvent(ptrEv('pointerdown', 170));
+    dragged.dispatchEvent(ptrEv('pointermove', 168));
+  });
   assert.equal(dragged.classList.contains('crate-plan__row--dragging'), false);
-  dragged.dispatchEvent({ type: 'pointerup', pointerId: 1, clientY: 168 });
+  await act(async () => {
+    dragged.dispatchEvent(ptrEv('pointerup', 168));
+  });
   assert.deepEqual(shown(), ['m1', 'm5', 'm2', 'm3', 'm4']);
-  dragged.click();
+  await act(async () => {
+    dragged.click();
+  });
   assert.deepEqual(played, ['spotify:track:m4'], 'an ordinary click still previews');
 
   // Dragged to just above m2 (row 2): the row is marked, and so is where it will land.
-  dragged.dispatchEvent({ type: 'pointerdown', button: 0, pointerId: 1, clientY: 170 });
-  dragged.dispatchEvent({ type: 'pointermove', pointerId: 1, clientY: 85 });
+  await act(async () => {
+    dragged.dispatchEvent(ptrEv('pointerdown', 170));
+    dragged.dispatchEvent(ptrEv('pointermove', 85));
+  });
   assert.equal(dragged.classList.contains('crate-plan__row--dragging'), true);
   assert.equal(rows()[2].classList.contains('crate-plan__row--drop-before'), true);
-  dragged.dispatchEvent({ type: 'pointerup', pointerId: 1, clientY: 85 });
+  await act(async () => {
+    dragged.dispatchEvent(ptrEv('pointerup', 85));
+  });
   assert.deepEqual(shown(), ['m1', 'm5', 'm4', 'm2', 'm3'], 'm5 is locked and did not shift');
   assert.equal(
     document.activeElement,
@@ -1752,46 +1795,60 @@ test('setlist.ts: rows move by keyboard and by drag with focus on the moved row,
     'focus is on the dropped row',
   );
   assert.match(status(), /Title m4 moved to 3 of 5/);
-  assert.equal(String(roughSeams()), /(\d+) clash/.exec(status())[1]);
+  assert.equal(String(roughSeams()), /(\d+) clash/.exec(status())![1]);
   // The click the browser sends after a drop is not a preview.
-  dragged.click();
+  await act(async () => {
+    dragged.click();
+  });
   assert.equal(played.length, 1);
   await settle();
 
   // A locked row does not drag.
   layOutRows();
   const heldRow = byKey('row:spotify:track:m5');
-  heldRow.dispatchEvent({ type: 'pointerdown', button: 0, pointerId: 1, clientY: 50 });
-  heldRow.dispatchEvent({ type: 'pointermove', pointerId: 1, clientY: 170 });
-  heldRow.dispatchEvent({ type: 'pointerup', pointerId: 1, clientY: 170 });
+  await act(async () => {
+    heldRow.dispatchEvent(ptrEv('pointerdown', 50));
+    heldRow.dispatchEvent(ptrEv('pointermove', 170));
+    heldRow.dispatchEvent(ptrEv('pointerup', 170));
+  });
   assert.deepEqual(shown(), ['m1', 'm5', 'm4', 'm2', 'm3']);
 
   // Pin an end from its row.
   byKey('end:spotify:track:m2').focus();
-  byKey('end:spotify:track:m2').click();
+  await act(async () => {
+    byKey('end:spotify:track:m2').click();
+  });
   assert.deepEqual(shown(), ['m1', 'm5', 'm4', 'm3', 'm2']);
   assert.equal(document.activeElement, byKey('end:spotify:track:m2'));
   assert.equal(byKey('lock:spotify:track:m2').disabled, true, 'a pin already holds the row');
   assert.match(status(), /Title m2 ends the set/);
 
-  // Queue, Save and Copy text all take the order as shown.
+  // Queue, Save and Copy text (inside Export menu) all take the order as shown.
   const order = shown().map((id) => `spotify:track:${id}`);
-  byKey('queue').click();
-  byKey('save').click();
-  byKey('export:text').click();
+  await act(async () => {
+    byKey('queue').click();
+    byKey('save').click();
+    byKey('export-menu').click();
+  });
+  assert.equal(byKey('export-menu').getAttribute('aria-expanded'), 'true');
+  await act(async () => {
+    byKey('export:text').click();
+  });
   await settle();
   assert.deepEqual(queued, [order]);
   assert.deepEqual(created, ['Diaton Set (Custom)']);
   assert.deepEqual(added[0].tracks, order);
   assert.deepEqual(
-    clipboard.split('\n').map((line) => /Title (m\d)/.exec(line)[1]),
+    clipboard.split('\n').map((line) => /Title (m\d)/.exec(line)![1]),
     shown(),
   );
   assert.match(clipboard.split('\n')[0], /· 8A · 124\.5 BPM$|· 8A · 125 BPM$/);
 
   // Re-order sequences the two free tracks again; the pins and the lock stay exactly where they are.
   byKey('reorder').focus();
-  byKey('reorder').click();
+  await act(async () => {
+    byKey('reorder').click();
+  });
   assert.equal(byKey('reorder'), undefined);
   assert.equal(document.querySelector('.crate-plan__notice'), null);
   assert.equal(
@@ -1804,7 +1861,9 @@ test('setlist.ts: rows move by keyboard and by drag with focus on the moved row,
   assert.match(status(), /re-ordered as Peak → Cooldown/);
   assert.doesNotMatch(status(), /your order/);
   // Computed again, so the saved set takes the arc's name.
-  byKey('save').click();
+  await act(async () => {
+    byKey('save').click();
+  });
   await settle();
   assert.equal(created[1], 'Diaton Set (Peak → Cooldown)');
 });
@@ -2388,7 +2447,7 @@ test('setlist.ts: Options disclosure, ARIA states, 6 arc SVG glyphs, <50% valenc
   assert.ok(reordered.ordered.length < 12, '30m subset should trim 12x 6-min tracks');
 
   // 2. Drawer UI: 6 arc chips with inline SVG glyphs, Options disclosure ARIA states, summary pills, and <50% Mood disable.
-  const { document } = installGlobals(t, {
+  const { document } = installReactGlobals(t, {
     Spicetify: {
       showNotification: () => {},
       Platform: {
@@ -2427,21 +2486,25 @@ test('setlist.ts: Options disclosure, ARIA states, 6 arc SVG glyphs, <50% valenc
   }
 
   const byKey = (key) =>
-    document.querySelectorAll('[data-crate-focus]').find((n) => n.dataset.crateFocus === key);
+    Array.from(document.querySelectorAll<HTMLElement>('[data-crate-focus]')).find(
+      (n) => n.dataset.crateFocus === key,
+    ) as any;
 
-  await openSetPlanner([]);
+  await act(async () => {
+    await openSetPlanner([]);
+  });
   assert.equal(ARC_PRESETS.length, 6);
   for (const preset of ARC_PRESETS) {
     const pill = byKey(`arc:${preset.id}`);
     assert.ok(pill, `missing arc pill ${preset.id}`);
-    const svgHtml = pill.querySelector('.crate-plan__arc-icon').innerHTML;
+    const svgHtml = pill.querySelector('.crate-plan__arc-icon')!.innerHTML;
     assert.match(svgHtml, /aria-hidden="true"/);
     assert.match(svgHtml, /stroke="currentColor"/);
     assert.match(svgHtml, /fill="none"/);
   }
 
   // Subtitle includes runtime (~XXm) and BPM span (120–131 BPM).
-  const subtitle = document.querySelector('.crate-picker__hint').textContent;
+  const subtitle = document.querySelector('.crate-picker__hint')!.textContent || '';
   assert.match(subtitle, /~\d+m/);
   assert.match(subtitle, /120–131 BPM/);
 
@@ -2449,25 +2512,32 @@ test('setlist.ts: Options disclosure, ARIA states, 6 arc SVG glyphs, <50% valenc
   const toggle = byKey('options-toggle');
   assert.equal(toggle.getAttribute('aria-expanded'), 'false');
   assert.equal(toggle.getAttribute('aria-controls'), 'crate-plan-options');
-  assert.equal(document.querySelector('.crate-plan__options-panel').hidden, true);
+  assert.equal((document.querySelector('.crate-plan__options-panel') as HTMLElement).hidden, true);
   assert.equal(toggle.querySelector('.crate-plan__options-summary'), null);
 
   // Clicking Options expands panel.
-  toggle.click();
+  await act(async () => {
+    toggle.click();
+  });
   assert.equal(byKey('options-toggle').getAttribute('aria-expanded'), 'true');
-  assert.equal(document.querySelector('.crate-plan__options-panel').hidden, false);
+  assert.equal((document.querySelector('.crate-plan__options-panel') as HTMLElement).hidden, false);
 
   // Mood buttons are auto-disabled with explanatory note because valence coverage is 33% (<50%).
   assert.equal(byKey('opt:mood:dark-to-bright').disabled, true);
   assert.equal(byKey('opt:mood:bright-to-dark').disabled, true);
-  assert.match(document.querySelector('.crate-plan__option-note').textContent, /at least half/i);
+  assert.match(
+    document.querySelector('.crate-plan__option-note')!.textContent || '',
+    /at least half/i,
+  );
 
   // Selecting Dynamic, 60m, and Spread updates the collapsed summary pills.
-  byKey('opt:harmonic:dynamic').click();
-  byKey('opt:length:60').click();
-  byKey('opt:artist:4').click();
+  await act(async () => {
+    byKey('opt:harmonic:dynamic').click();
+    byKey('opt:length:60').click();
+    byKey('opt:artist:4').click();
+  });
   assert.equal(
-    byKey('options-toggle').querySelector('.crate-plan__options-summary').textContent,
+    byKey('options-toggle').querySelector('.crate-plan__options-summary')!.textContent,
     'Dynamic · 60m · Spread',
   );
   assert.equal(byKey('opt:harmonic:dynamic').getAttribute('aria-pressed'), 'true');
@@ -2479,7 +2549,10 @@ test('setlist.ts: Options disclosure, ARIA states, 6 arc SVG glyphs, <50% valenc
 });
 
 test('setlist.ts: all 9 Reorder this playlist gates, inline confirmation, cancellable progress, Undo, and conflict backup', async (t) => {
-  const settle = () => new Promise((resolve) => setTimeout(resolve, 15));
+  const settle = () =>
+    act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 15));
+    });
   const notifications = [];
   const createdPlaylists = [];
   const addedToPlaylists = [];
@@ -2499,10 +2572,10 @@ test('setlist.ts: all 9 Reorder this playlist gates, inline confirmation, cancel
   ) => {
     const fakeIdb = createFakeIndexedDB({ databases, failOpens: failIdb });
     const prevIdb = globalThis.indexedDB;
-    globalThis.indexedDB = fakeIdb;
+    globalThis.indexedDB = fakeIdb as any;
     idb.reset();
 
-    const env = installGlobals(tCtx, {
+    const env = installReactGlobals(tCtx, {
       Spicetify: {
         showNotification: (msg, isError) => notifications.push({ msg, isError }),
         CosmosAsync: {
@@ -2564,6 +2637,11 @@ test('setlist.ts: all 9 Reorder this playlist gates, inline confirmation, cancel
     delete trackDb.r4;
   });
 
+  const findFocus = (doc: any, key: string) =>
+    Array.from(doc.querySelectorAll('[data-crate-focus]')).find(
+      (n: any) => n.dataset.crateFocus === key,
+    ) as any;
+
   // Gate 2: !canEdit disables button with permission tooltip.
   {
     const { document } = setupPlaylistTest(t, {
@@ -2571,15 +2649,17 @@ test('setlist.ts: all 9 Reorder this playlist gates, inline confirmation, cancel
       canEdit: false,
       items: baseItems,
     });
-    await openSetPlanner([]);
+    await act(async () => {
+      await openSetPlanner([]);
+    });
     await settle();
-    const btn = document
-      .querySelectorAll('[data-crate-focus]')
-      .find((n) => n.dataset.crateFocus === 'reorder-playlist');
+    const btn = findFocus(document, 'reorder-playlist');
     assert.ok(btn);
     assert.equal(btn.disabled, true);
     assert.match(btn.title, /permission/i);
-    closeDrawer();
+    await act(async () => {
+      closeDrawer();
+    });
   }
 
   // Gate 3: loadedCount !== totalLength disables button.
@@ -2589,14 +2669,16 @@ test('setlist.ts: all 9 Reorder this playlist gates, inline confirmation, cancel
       items: baseItems,
       totalLength: 20,
     });
-    await openSetPlanner([]);
+    await act(async () => {
+      await openSetPlanner([]);
+    });
     await settle();
-    const btn = document
-      .querySelectorAll('[data-crate-focus]')
-      .find((n) => n.dataset.crateFocus === 'reorder-playlist');
+    const btn = findFocus(document, 'reorder-playlist');
     assert.equal(btn.disabled, true);
     assert.match(btn.title, /full playlist/i);
-    closeDrawer();
+    await act(async () => {
+      closeDrawer();
+    });
   }
 
   // Gate 4: missing uid disables button.
@@ -2605,14 +2687,16 @@ test('setlist.ts: all 9 Reorder this playlist gates, inline confirmation, cancel
       playlistId: 'pl-nouid',
       items: baseItems.map((it, idx) => (idx === 0 ? { ...it, uid: '' } : it)),
     });
-    await openSetPlanner([]);
+    await act(async () => {
+      await openSetPlanner([]);
+    });
     await settle();
-    const btn = document
-      .querySelectorAll('[data-crate-focus]')
-      .find((n) => n.dataset.crateFocus === 'reorder-playlist');
+    const btn = findFocus(document, 'reorder-playlist');
     assert.equal(btn.disabled, true);
     assert.match(btn.title, /unique IDs/i);
-    closeDrawer();
+    await act(async () => {
+      closeDrawer();
+    });
   }
 
   // Gate 5: duplicate track URIs disables button.
@@ -2627,14 +2711,16 @@ test('setlist.ts: all 9 Reorder this playlist gates, inline confirmation, cancel
         },
       ],
     });
-    await openSetPlanner([]);
+    await act(async () => {
+      await openSetPlanner([]);
+    });
     await settle();
-    const btn = document
-      .querySelectorAll('[data-crate-focus]')
-      .find((n) => n.dataset.crateFocus === 'reorder-playlist');
+    const btn = findFocus(document, 'reorder-playlist');
     assert.equal(btn.disabled, true);
     assert.match(btn.title, /duplicate/i);
-    closeDrawer();
+    await act(async () => {
+      closeDrawer();
+    });
   }
 
   // Gate 8: displaced moves > MAX_INPLACE_MOVES (250) disables button with max-moves tooltip.
@@ -2663,18 +2749,20 @@ test('setlist.ts: all 9 Reorder this playlist gates, inline confirmation, cancel
       playlistId: 'pl-huge',
       items: manyItems,
     });
-    await openSetPlanner([]);
+    await act(async () => {
+      await openSetPlanner([]);
+    });
     await settle();
-    const tempoRamp = document
-      .querySelectorAll('[data-crate-focus]')
-      .find((n) => n.dataset.crateFocus === 'arc:tempo-ramp');
-    tempoRamp.click();
-    const btn = document
-      .querySelectorAll('[data-crate-focus]')
-      .find((n) => n.dataset.crateFocus === 'reorder-playlist');
+    const tempoRamp = findFocus(document, 'arc:tempo-ramp');
+    await act(async () => {
+      tempoRamp.click();
+    });
+    const btn = findFocus(document, 'reorder-playlist');
     assert.equal(btn.disabled, true);
     assert.match(btn.title, /max 250/i);
-    closeDrawer();
+    await act(async () => {
+      closeDrawer();
+    });
   }
 
   // Gate 9: IndexedDB unavailable disables button.
@@ -2684,14 +2772,16 @@ test('setlist.ts: all 9 Reorder this playlist gates, inline confirmation, cancel
       items: baseItems,
       failIdb: true,
     });
-    await openSetPlanner([]);
+    await act(async () => {
+      await openSetPlanner([]);
+    });
     await settle();
-    const btn = document
-      .querySelectorAll('[data-crate-focus]')
-      .find((n) => n.dataset.crateFocus === 'reorder-playlist');
+    const btn = findFocus(document, 'reorder-playlist');
     assert.equal(btn.disabled, true);
     assert.match(btn.title, /IndexedDB/i);
-    closeDrawer();
+    await act(async () => {
+      closeDrawer();
+    });
   }
 
   // Gates 6 & 7 + happy path: inline confirmation, cancellable progress, Undo, and conflict backup.
@@ -2739,47 +2829,63 @@ test('setlist.ts: all 9 Reorder this playlist gates, inline confirmation, cancel
       totalLength: liveItems.length,
     });
 
-    const byKey = (key) =>
-      document.querySelectorAll('[data-crate-focus]').find((n) => n.dataset.crateFocus === key);
+    const byKey = (key) => findFocus(document, key);
 
-    await openSetPlanner([]);
+    await act(async () => {
+      await openSetPlanner([]);
+    });
     await settle();
 
     // All 9 gates hold -> enabled!
     assert.equal(byKey('reorder-playlist').disabled, false);
 
     // Gate 6: Set length != All disables Reorder this playlist.
-    byKey('options-toggle').click();
-    byKey('opt:length:30').click();
+    await act(async () => {
+      byKey('options-toggle').click();
+      byKey('opt:length:30').click();
+    });
     assert.equal(byKey('reorder-playlist').disabled, true);
     assert.match(byKey('reorder-playlist').title, /Set length must be All/i);
-    byKey('opt:length:all').click();
+    await act(async () => {
+      byKey('opt:length:all').click();
+    });
     assert.equal(byKey('reorder-playlist').disabled, false);
 
     // Gate 7: Exclude outliers disables Reorder this playlist.
-    byKey('outliers').click();
+    await act(async () => {
+      byKey('outliers').click();
+    });
     assert.equal(byKey('reorder-playlist').disabled, true);
     assert.match(byKey('reorder-playlist').title, /Exclude outliers/i);
-    byKey('outliers').click();
+    await act(async () => {
+      byKey('outliers').click();
+    });
     assert.equal(byKey('reorder-playlist').disabled, false);
 
     // Clicking Reorder this playlist opens inline confirmation disclosing trailing unanalyzed items.
-    byKey('reorder-playlist').click();
+    await act(async () => {
+      byKey('reorder-playlist').click();
+    });
     const confirmBar = document.querySelector('.crate-plan__reorder-bar');
     assert.ok(confirmBar);
     assert.match(
-      confirmBar.textContent,
+      confirmBar!.textContent || '',
       /Reorder 4 tracks in "Bawkaro"\? 2 unanalyzed items move to the end\./,
     );
 
     // Confirming shows cancellable progress while move is in flight, then completes with Undo banner.
-    let releaseMove;
+    let releaseMove: any;
     holdFirstMove = new Promise((r) => {
       releaseMove = r;
     });
-    byKey('reorder-confirm').click();
+    await act(async () => {
+      byKey('reorder-confirm').click();
+    });
     await settle();
-    assert.match(document.querySelector('.crate-plan__reorder-bar').textContent, /Reordering…/);
+    assert.match(
+      document.querySelector('.crate-plan__reorder-bar')!.textContent || '',
+      /Reordering…/,
+    );
     assert.ok(byKey('reorder-abort'), 'Cancel button should be visible during reorder progress');
     releaseMove();
     await settle();
@@ -2793,30 +2899,43 @@ test('setlist.ts: all 9 Reorder this playlist gates, inline confirmation, cancel
       uid: 'u-ext',
       track: { uri: 'spotify:track:ext1', name: 'External', artists: [{ name: 'E' }] },
     });
-    byKey('reorder-undo').click();
+    await act(async () => {
+      byKey('reorder-undo').click();
+    });
     await settle();
     await settle();
     assert.ok(
       byKey('reorder-backup'),
       'Save original as backup playlist should appear on undo conflict',
     );
-    byKey('reorder-backup').click();
+    await act(async () => {
+      byKey('reorder-backup').click();
+    });
     await settle();
     assert.equal(createdPlaylists[0], 'Bawkaro (Backup)');
     assert.equal(addedToPlaylists[0].uris.length, 6);
-    closeDrawer();
+    await act(async () => {
+      closeDrawer();
+    });
 
     // Reopening playlist with latest 'applied' journal entry surfaces Undo reorder automatically.
-    await openSetPlanner([]);
+    await act(async () => {
+      await openSetPlanner([]);
+    });
     await settle();
     assert.ok(byKey('reorder-undo'), 'reopening playlist should show Undo reorder banner');
-    closeDrawer();
+    await act(async () => {
+      closeDrawer();
+    });
   }
 });
 
 test('setlist.ts: drawer-open download progress syncs footer status, hides pill, and supports Cancel', async (t) => {
-  const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
-  const { document } = installGlobals(t, {
+  const settle = () =>
+    act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+  const { document } = installReactGlobals(t, {
     Spicetify: {
       showNotification: () => {},
       Platform: {
@@ -2836,7 +2955,9 @@ test('setlist.ts: drawer-open download progress syncs footer status, hides pill,
     },
   });
   t.after(() => {
-    closeDrawer();
+    act(() => {
+      closeDrawer();
+    });
     disposeDownloadProgress();
     delete trackDb.d1;
     delete trackDb.d2;
@@ -2863,31 +2984,37 @@ test('setlist.ts: drawer-open download progress syncs footer status, hides pill,
   await settle();
 
   // While drawer is closed, floating pill is visible.
-  const pill = document.querySelector('.crate-dl-pill');
+  const pill = document.querySelector('.crate-dl-pill') as HTMLElement;
   assert.ok(pill);
   assert.equal(pill.hidden, false);
   assert.equal(getDownloadProgress().drawerOpen, false);
 
   // Opening Set Planner sets drawerOpen=true, hides floating pill, and renders footer progress + Cancel.
-  await openSetPlanner([]);
+  await act(async () => {
+    await openSetPlanner([]);
+  });
   assert.equal(getDownloadProgress().drawerOpen, true);
   assert.equal(pill.hidden, true);
   const footerStatus = document.querySelector('.crate-plan__dl-status');
   assert.ok(footerStatus);
-  assert.match(footerStatus.textContent, /Downloading 1 of 2 \(2 left\)/);
+  assert.match(footerStatus!.textContent || '', /Downloading 1 of 2 \(2 left\)/);
 
   // Clicking Cancel in the footer cancels active downloads.
-  const cancelBtn = document
-    .querySelectorAll('[data-crate-focus]')
-    .find((n) => n.dataset.crateFocus === 'download-cancel');
+  const cancelBtn = Array.from(document.querySelectorAll<HTMLElement>('[data-crate-focus]')).find(
+    (n) => n.dataset.crateFocus === 'download-cancel',
+  )!;
   assert.ok(cancelBtn);
-  cancelBtn.click();
+  await act(async () => {
+    cancelBtn.click();
+  });
   const result = await batchPromise;
   assert.equal(result.cancelled, 2);
   assert.equal(getDownloadProgress().active, false);
 
   // Closing drawer restores drawerOpen=false.
-  closeDrawer();
+  await act(async () => {
+    closeDrawer();
+  });
   assert.equal(getDownloadProgress().drawerOpen, false);
   void releaseRunner;
 });

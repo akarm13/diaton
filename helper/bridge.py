@@ -37,6 +37,7 @@ import dataclasses
 import errno
 import hashlib
 import hmac
+import inspect
 import json
 import os
 import queue as queue_mod
@@ -63,7 +64,7 @@ import recorder  # noqa: E402
 import rekordbox  # noqa: E402
 import tidal_auth  # noqa: E402
 
-HELPER_VERSION = "2.2.0"
+HELPER_VERSION = "2.3.0"
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1", "[::1]"}
 
 MUSIC_PY = os.environ.get("TIDDL_MUSIC_PY", os.environ.get("MUSIC_PY", "")).strip()
@@ -608,7 +609,10 @@ class BridgeApp:
         self.store = JobStore(self.config.db_path)
         self.work_queue: queue_mod.Queue[str | None] = queue_mod.Queue()
         self._processor = processor or matcher.process_download
+        self._processor_accepts_progress = self._check_accepts_progress(self._processor)
         self._capabilities_fn = capabilities_fn or matcher.capabilities
+        self._progress_lock = threading.Lock()
+        self._live_progress: dict[str, dict[str, Any]] = {}
         self._stop_event = threading.Event()
         self._worker_thread: threading.Thread | None = None
 
@@ -633,11 +637,56 @@ class BridgeApp:
         sig = sign(job_id, expires, token=self.config.token)
         return f"{self.config.public_url}/files/{job_id}?e={expires}&t={sig}"
 
+    @staticmethod
+    def _check_accepts_progress(fn: Callable[..., Any]) -> bool:
+        try:
+            params = inspect.signature(fn).parameters
+        except (TypeError, ValueError):
+            return False
+        if "progress_cb" in params:
+            return True
+        return any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+
+    def set_live_progress(self, job_id: str, info: dict[str, Any]) -> None:
+        entry: dict[str, Any] = {"updated": now()}
+        stage = info.get("stage")
+        if isinstance(stage, str) and stage:
+            entry["stage"] = stage
+        prog = info.get("progress")
+        if isinstance(prog, (int, float)):
+            entry["progress"] = max(0, min(100, int(round(float(prog)))))
+        b_done = info.get("bytes_done")
+        if isinstance(b_done, int) and b_done >= 0:
+            entry["bytes_done"] = b_done
+        b_total = info.get("bytes_total")
+        if isinstance(b_total, int) and b_total > 0:
+            entry["bytes_total"] = b_total
+        with self._progress_lock:
+            prev = self._live_progress.get(job_id) or {}
+            merged = dict(prev)
+            merged.update(entry)
+            self._live_progress[job_id] = merged
+
+    def clear_live_progress(self, job_id: str) -> None:
+        with self._progress_lock:
+            self._live_progress.pop(job_id, None)
+
     def public_job(self, job: dict[str, Any]) -> dict[str, Any]:
         payload = dict(job)
         payload["download_url"] = self.signed_file_url(job["id"]) if job.get("file") else None
         # In local mode the file is already in the user's folder; the extension only reports it.
         payload["saved_locally"] = bool(self.config.local and job.get("file"))
+        status = job.get("status")
+        if status == "running":
+            with self._progress_lock:
+                live = dict(self._live_progress.get(job["id"]) or {})
+            if live:
+                live_updated = live.pop("updated", None)
+                if isinstance(live_updated, (int, float)):
+                    payload["updated"] = max(float(payload.get("updated") or 0.0), float(live_updated))
+                payload.update(live)
+        elif status in {"downloaded", "exists"}:
+            payload.setdefault("progress", 100)
         if job.get("file"):
             profile = self.store.get_profile(str(job.get("file"))) or self.store.get_profile(
                 str(job.get("url") or "")
@@ -709,17 +758,22 @@ class BridgeApp:
             return
 
         self.store.update(job_id, status="running")
+        proc_kwargs: dict[str, Any] = {
+            "metadata": job.get("metadata"),
+            "output_format": job.get("format", "flac"),
+            "download_root": self.config.download_root,
+            "music_py": self.config.music_py,
+            "timeout": self.config.download_timeout,
+        }
+        if self._processor_accepts_progress:
+            self.set_live_progress(job_id, {"stage": "matching", "progress": 2})
+            proc_kwargs["progress_cb"] = lambda info: self.set_live_progress(job_id, info)
         try:
-            result = self._processor(
-                job["url"],
-                metadata=job.get("metadata"),
-                output_format=job.get("format", "flac"),
-                download_root=self.config.download_root,
-                music_py=self.config.music_py,
-                timeout=self.config.download_timeout,
-            )
+            result = self._processor(job["url"], **proc_kwargs)
         except Exception as exc:
             result = {"status": "error", "error": str(exc)}
+        finally:
+            self.clear_live_progress(job_id)
 
         self.store.update(
             job_id,
@@ -750,7 +804,8 @@ class BridgeApp:
                     self.store.set_profile(str(result["file"]), profile)
                     self.store.set_profile(str(job["url"]), profile)
             except Exception as exc:
-                sys.stderr.write(f"decisions auto-profile skipped for {job_id}: {exc}\n")
+                if sys.stderr is not None:
+                    sys.stderr.write(f"decisions auto-profile skipped for {job_id}: {exc}\n")
         self.store.prune_finished_jobs(self.config.job_ttl_seconds)
         if self.config.max_disk_gb > 0 or self.config.file_ttl_hours > 0:
             prune_download_root(
@@ -770,6 +825,8 @@ def make_handler(app: BridgeApp) -> type[BaseHTTPRequestHandler]:
         timeout = app.config.socket_timeout
 
         def log_message(self, fmt: str, *args: Any) -> None:
+            if sys.stderr is None:
+                return
             rendered = fmt % args if args else str(fmt)
             safe = redact_log_text(rendered)
             sys.stderr.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {safe}\n")

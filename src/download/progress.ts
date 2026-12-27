@@ -28,6 +28,11 @@ export interface DownloadProgressSnapshot {
   currentUri: string | null;
   currentTitle: string;
   stage: DownloadStage;
+  substage: string;
+  progress: number | null;
+  batchProgress: number | null;
+  bytesDone: number | null;
+  bytesTotal: number | null;
   drawerOpen: boolean;
 }
 
@@ -48,12 +53,20 @@ export interface DownloadQueueItem {
   deliverOpts?: any;
 }
 
+export interface DownloadJobProgressUpdate {
+  substage?: string;
+  progress?: number | null;
+  bytesDone?: number | null;
+  bytesTotal?: number | null;
+}
+
 export interface DownloadRunnerContext {
   signal: AbortSignal;
   quiet: boolean;
   getBatchTotal: () => number;
   setStage: (stage: DownloadStage) => void;
   setTitle: (title: string) => void;
+  setJobProgress?: (info: DownloadJobProgressUpdate) => void;
 }
 
 export interface EnqueueDownloadBatchOptions {
@@ -104,8 +117,37 @@ function createInitialState(): DownloadProgressSnapshot {
     currentUri: null,
     currentTitle: '',
     stage: 'Idle',
+    substage: '',
+    progress: null,
+    batchProgress: null,
+    bytesDone: null,
+    bytesTotal: null,
     drawerOpen: false,
   };
+}
+
+export function formatDownloadBytes(bytesDone?: number | null, bytesTotal?: number | null): string {
+  if (typeof bytesDone !== 'number' || !Number.isFinite(bytesDone) || bytesDone <= 0) {
+    return '';
+  }
+  const doneMb = (bytesDone / (1024 * 1024)).toFixed(1);
+  if (typeof bytesTotal === 'number' && Number.isFinite(bytesTotal) && bytesTotal > 0) {
+    const totalMb = (bytesTotal / (1024 * 1024)).toFixed(1);
+    return `${doneMb} / ${totalMb} MB`;
+  }
+  return `${doneMb} MB`;
+}
+
+export function computeBatchProgress(
+  snap: Pick<DownloadProgressSnapshot, 'active' | 'done' | 'total' | 'progress'>,
+): number | null {
+  if (!snap.active || snap.total <= 0) return null;
+  if (snap.progress == null && snap.done === 0) return null;
+  const itemFrac =
+    typeof snap.progress === 'number' && Number.isFinite(snap.progress)
+      ? Math.max(0, Math.min(100, snap.progress)) / 100
+      : 0;
+  return Math.max(0, Math.min(100, Math.round(((snap.done + itemFrac) / snap.total) * 100)));
 }
 
 let state: DownloadProgressSnapshot = createInitialState();
@@ -124,8 +166,11 @@ let pillVisibleWhileIdle = false;
 
 let pillEl: HTMLElement | null = null;
 let countsEl: HTMLElement | null = null;
+let barEl: HTMLElement | null = null;
+let barFillEl: HTMLElement | null = null;
 let detailEl: HTMLElement | null = null;
 let cancelBtnEl: HTMLButtonElement | null = null;
+let markedRowEl: any = null;
 
 function createAbortError(): Error {
   if (typeof DOMException !== 'undefined') {
@@ -231,10 +276,21 @@ function ensurePill(): HTMLElement | null {
   const counts = document.createElement('span');
   counts.className = 'crate-dl-pill__counts';
 
+  const bar = document.createElement('div');
+  bar.className = 'crate-dl-bar crate-dl-bar--indeterminate';
+  bar.setAttribute('role', 'progressbar');
+  bar.setAttribute('aria-valuemin', '0');
+  bar.setAttribute('aria-valuemax', '100');
+  bar.setAttribute('aria-label', 'Download progress');
+  const barFill = document.createElement('div');
+  barFill.className = 'crate-dl-bar__fill';
+  bar.appendChild(barFill);
+
   const detail = document.createElement('span');
   detail.className = 'crate-dl-pill__detail';
 
   body.appendChild(counts);
+  body.appendChild(bar);
   body.appendChild(detail);
 
   const cancel = document.createElement('button');
@@ -255,12 +311,42 @@ function ensurePill(): HTMLElement | null {
 
   pillEl = root;
   countsEl = counts;
+  barEl = bar;
+  barFillEl = barFill;
   detailEl = detail;
   cancelBtnEl = cancel;
   return pillEl;
 }
 
+function syncActiveTrackRow() {
+  if (!hasDom()) return;
+  try {
+    const targetUri = state.active ? state.currentUri : null;
+    if (markedRowEl && (!markedRowEl.isConnected || markedRowEl.dataset?.crateUri !== targetUri)) {
+      markedRowEl.classList?.remove?.('crate-row-downloading');
+      markedRowEl.style?.setProperty?.('--crate-dl-pct', '0%');
+      markedRowEl = null;
+    }
+    if (!targetUri) return;
+    if (!markedRowEl) {
+      const rows = document.querySelectorAll?.('[data-crate-uri]') ?? [];
+      for (const row of Array.from(rows) as any[]) {
+        if (row?.dataset?.crateUri === targetUri) {
+          markedRowEl = row;
+          break;
+        }
+      }
+    }
+    if (markedRowEl) {
+      markedRowEl.classList?.add?.('crate-row-downloading');
+      const pct = state.progress != null ? Math.max(4, Math.round(state.progress)) : 18;
+      markedRowEl.style?.setProperty?.('--crate-dl-pct', `${pct}%`);
+    }
+  } catch {}
+}
+
 function syncPill() {
+  syncActiveTrackRow();
   if (!hasDom()) return;
 
   const shouldShow =
@@ -272,23 +358,49 @@ function syncPill() {
   if (!shouldShow && !pillEl) return;
 
   const pill = ensurePill();
-  if (!pill || !countsEl || !detailEl || !cancelBtnEl) return;
+  if (!pill || !countsEl || !barEl || !barFillEl || !detailEl || !cancelBtnEl) return;
 
   if (state.active) {
     const currentIndex = Math.min(state.done + 1, Math.max(1, state.total));
-    countsEl.textContent = `Downloading ${currentIndex} of ${state.total} (${state.remaining} left)`;
-    detailEl.textContent = state.currentTitle
-      ? `${state.stage} · ${state.currentTitle}`
-      : state.stage;
+    const pct = state.progress != null ? Math.round(state.progress) : null;
+    countsEl.textContent =
+      state.total === 1
+        ? pct != null
+          ? `Downloading · ${pct}%`
+          : 'Downloading track'
+        : `Downloading ${currentIndex} of ${state.total} (${state.remaining} left)${
+            pct != null ? ` · ${pct}%` : ''
+          }`;
+
+    barEl.hidden = false;
+    const barPct = state.total > 1 ? (state.batchProgress ?? state.progress) : state.progress;
+    if (barPct != null) {
+      barEl.classList.remove('crate-dl-bar--indeterminate');
+      barEl.setAttribute('aria-valuenow', String(Math.round(barPct)));
+      barFillEl.style.width = `${Math.round(barPct)}%`;
+      barFillEl.style.setProperty?.('width', `${Math.round(barPct)}%`);
+    } else {
+      barEl.classList.add('crate-dl-bar--indeterminate');
+      barEl.removeAttribute?.('aria-valuenow');
+      barFillEl.style.width = '';
+      barFillEl.style.setProperty?.('width', '');
+    }
+
+    const stageLabel = state.substage || state.stage;
+    const bytesLabel = formatDownloadBytes(state.bytesDone, state.bytesTotal);
+    const head = bytesLabel ? `${stageLabel} (${bytesLabel})` : stageLabel;
+    detailEl.textContent = state.currentTitle ? `${head} · ${state.currentTitle}` : head;
     if (cancelBtnEl.textContent !== 'Cancel') cancelBtnEl.textContent = 'Cancel';
     cancelBtnEl.hidden = false;
     cancelBtnEl.disabled = false;
   } else if (state.stage === 'Cancelled') {
+    barEl.hidden = true;
     countsEl.textContent =
       state.saved > 0 ? `Downloads cancelled (${state.saved} saved)` : 'Downloads cancelled';
     detailEl.textContent = summaryText(state);
     cancelBtnEl.hidden = true;
   } else if (state.stage === 'Completed') {
+    barEl.hidden = true;
     countsEl.textContent =
       state.failed > 0
         ? `Downloads finished (${state.failed} failed)`
@@ -302,6 +414,7 @@ function syncPill() {
       cancelBtnEl.hidden = true;
     }
   } else {
+    barEl.hidden = true;
     countsEl.textContent = '';
     detailEl.textContent = '';
     cancelBtnEl.hidden = true;
@@ -388,6 +501,11 @@ function recordOutcome(batch: BatchRecord, outcome: DownloadOutcome) {
   else state.failed += 1;
   state.done += 1;
   state.remaining = Math.max(0, state.total - state.done);
+  state.substage = '';
+  state.progress = null;
+  state.bytesDone = null;
+  state.bytesTotal = null;
+  state.batchProgress = computeBatchProgress(state);
   recordBatchOutcome(batch, outcome);
 }
 
@@ -406,6 +524,11 @@ function finalizeSession() {
   state.currentUri = null;
   state.currentTitle = '';
   state.remaining = 0;
+  state.substage = '';
+  state.progress = wasCancelled ? null : 100;
+  state.batchProgress = wasCancelled ? null : 100;
+  state.bytesDone = null;
+  state.bytesTotal = null;
   state.stage = wasCancelled ? 'Cancelled' : 'Completed';
   sessionController = null;
   sessionCancelled = false;
@@ -445,6 +568,11 @@ async function drainQueue() {
       state.currentUri = item.uri;
       state.currentTitle = titleFromItem(item);
       state.stage = 'Queued';
+      state.substage = '';
+      state.progress = null;
+      state.bytesDone = null;
+      state.bytesTotal = null;
+      state.batchProgress = computeBatchProgress(state);
       emit();
 
       batch.onProgress?.({
@@ -489,6 +617,32 @@ async function drainQueue() {
               nextTitle
             ) {
               state.currentTitle = nextTitle;
+              emit();
+            }
+          },
+          setJobProgress: (info: DownloadJobProgressUpdate) => {
+            if (myGen !== sessionGeneration || !state.active || state.currentUri !== item.uri) {
+              return;
+            }
+            let changed = false;
+            if (info.substage !== undefined && info.substage !== state.substage) {
+              state.substage = info.substage;
+              changed = true;
+            }
+            if (info.progress !== undefined && info.progress !== state.progress) {
+              state.progress = info.progress;
+              changed = true;
+            }
+            if (info.bytesDone !== undefined && info.bytesDone !== state.bytesDone) {
+              state.bytesDone = info.bytesDone;
+              changed = true;
+            }
+            if (info.bytesTotal !== undefined && info.bytesTotal !== state.bytesTotal) {
+              state.bytesTotal = info.bytesTotal;
+              changed = true;
+            }
+            if (changed) {
+              state.batchProgress = computeBatchProgress(state);
               emit();
             }
           },
@@ -641,6 +795,7 @@ export function enqueueDownloadBatch(
     } else {
       state.total += accepted.length;
       state.remaining += accepted.length;
+      state.batchProgress = computeBatchProgress(state);
     }
 
     for (let i = 0; i < accepted.length; i += 1) {
@@ -704,6 +859,14 @@ export function disposeDownloadProgress() {
   sessionCancelled = false;
   lastSummaryFn = null;
 
+  if (markedRowEl) {
+    try {
+      markedRowEl.classList?.remove?.('crate-row-downloading');
+      markedRowEl.style?.setProperty?.('--crate-dl-pct', '0%');
+    } catch {}
+  }
+  markedRowEl = null;
+
   if (pillEl) {
     try {
       pillEl.remove();
@@ -711,6 +874,8 @@ export function disposeDownloadProgress() {
   }
   pillEl = null;
   countsEl = null;
+  barEl = null;
+  barFillEl = null;
   detailEl = null;
   cancelBtnEl = null;
 

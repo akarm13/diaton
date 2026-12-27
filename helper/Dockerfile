@@ -13,7 +13,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ffmpeg \
     && rm -rf /var/lib/apt/lists/* \
-    && pip install --no-cache-dir 'mutagen>=1.47' 'tiddl>=3.4,<4'
+    && pip install --no-cache-dir 'mutagen>=1.47' 'tiddl>=3.4,<4' 'pillow>=10.0'
 
 RUN groupadd --system crate \
     && useradd --system --gid crate --create-home --home-dir /home/crate crate \

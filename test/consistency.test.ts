@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 
 const { CONFIG } = await import('../src/config.ts');
 const { compactKeyLabel } = await import('../src/ui/chip.ts');
-const { setFileName } = await import('../src/setbuilder/setlist.ts');
+const { setFileName } = await import('../src/setbuilder/setlist.tsx');
 const { tempoFactorTag } = await import('../src/music/theory.ts');
 
 test('compact key labels follow the same Key and Camelot settings as the track rows', (t) => {
@@ -40,7 +40,7 @@ test('half and double time have one name everywhere', () => {
 });
 
 test('an export says how many tracks it could link to files, and what the rest are', async () => {
-  const { exportLinkNote } = await import('../src/setbuilder/setlist.ts');
+  const { exportLinkNote } = await import('../src/setbuilder/setlist.tsx');
   assert.equal(exportLinkNote('xml', 0, 0), '');
   assert.equal(
     exportLinkNote('xml', 3, 3),

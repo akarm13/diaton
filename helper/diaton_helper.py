@@ -192,16 +192,32 @@ def autostart_off() -> Path | None:
     return None
 
 
-def restart_autostart() -> bool:
+def restart_autostart(port: int = DEFAULT_PORT) -> bool:
     """Restart the helper that autostart runs. False when autostart is not running one here.
 
     Installing a new version replaces the files but not the process started from the old ones, so
-    the old helper keeps answering until it is restarted. Windows has no service to ask: its
-    autostart is a script that runs once at sign-in.
+    the old helper keeps answering until it is restarted.
     """
     platform = _platform()
-    if platform == "win32" or not autostart_paths()[platform].exists():
+    script_path = autostart_paths()[platform]
+    if not script_path.exists():
         return False
+    if platform == "win32":
+        ps_stop = (
+            f"Get-NetTCPConnection -LocalAddress 127.0.0.1 -LocalPort {int(port)} "
+            "-State Listen -ErrorAction SilentlyContinue | "
+            "Select-Object -ExpandProperty OwningProcess -Unique | "
+            "ForEach-Object { Stop-Process -Id $_ -Force -ErrorAction SilentlyContinue }"
+        )
+        subprocess.run(
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command", ps_stop],
+            capture_output=True,
+        )
+        try:
+            subprocess.Popen(["wscript", str(script_path)])
+            return True
+        except OSError:
+            return False
     if platform == "darwin":
         command = ["launchctl", "kickstart", "-k", f"gui/{os.getuid()}/{LABEL}"]
     else:
@@ -340,10 +356,10 @@ def cmd_setup(args: argparse.Namespace) -> int:
 
 
 def cmd_restart(args: argparse.Namespace, attempts: int = 20, pause: float = 0.5) -> int:
-    if not restart_autostart():
+    if not restart_autostart(args.port):
         print(
             "Autostart is not running the helper here, so there is nothing to restart for you.\n"
-            "Stop the helper that is running (close its terminal; on Windows, sign out and back in),\n"
+            "Stop the helper that is running (close its terminal),\n"
             "then start it with `diaton-helper run`, or `diaton-helper setup` to start it at login.",
             file=sys.stderr,
         )

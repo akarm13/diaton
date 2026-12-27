@@ -76,3 +76,16 @@ export const ICON_LOCK =
 /** Small curve glyph used on Set Planner arc preset pills. */
 export const arcIcon = (path: string) =>
   `<svg viewBox="0 0 18 12" width="16" height="11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${path}"/></svg>`;
+
+/** Spotify-style filled circle check for tracks already present on local disk or Rekordbox. */
+export const ICON_OWNED =
+  '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="7" fill="currentColor"/><path d="M4.9 8.2l2.1 2.1 4.2-4.4" stroke="#000" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
+/** Fallback disc glyph when a track has no album cover URL. */
+export const ICON_DISC = svg(
+  '<circle cx="8" cy="8" r="5.75"/><circle cx="8" cy="8" r="1.75"/>',
+  15,
+);
+
+/** Downward chevron for compact menu buttons. */
+export const ICON_CHEVRON_SM = svg('<path d="M4.5 6.25L8 9.75l3.5-3.5"/>', 12);

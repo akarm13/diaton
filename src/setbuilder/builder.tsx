@@ -7,11 +7,9 @@ import {
   setDownloadDrawerOpen,
   subscribeDownloadProgress,
 } from '../download/progress.ts';
-import { countLinked, exportCSV, exportM3U8, exportRekordboxXML } from './export.ts';
 import { formatBpm, formatKeyLabel } from '../music/format.ts';
 import { assessTransition } from '../music/mixing.ts';
-import { normalizeCamelot } from '../music/theory.ts';
-import { rerankTransitions, syncRekordboxXml } from '../spotify/bridge.ts';
+import { rerankTransitions } from '../spotify/bridge.ts';
 import {
   fetchTrackDetails,
   getCachedSourceTracks,
@@ -22,7 +20,6 @@ import {
 } from '../spotify/contextTracks.ts';
 import { getTrackInfoBatch } from '../spotify/metadata.ts';
 import { isTrackUri, parseTrackId } from '../spotify/uri.ts';
-import { compactKeyLabel } from '../ui/chip.ts';
 import { createDropdown, type DropdownOption } from '../ui/dropdown.ts';
 import {
   ICON_ADD,
@@ -35,8 +32,16 @@ import {
 } from '../ui/icons.ts';
 import { ESCAPE_PRIORITY, pushEscapeHandler } from '../ui/overlays.ts';
 import { getReact } from '../ui/settings/controls.tsx';
-import { chipStyle } from '../ui/tokens.ts';
 import { createArcGraph } from './arcGraph.ts';
+import {
+  DrawerDownloadStatus,
+  ExportMenuButton,
+  isTrackOwned,
+  ReactKeyChip,
+  TrackCoverThumb,
+  TrackStatusBadge,
+  useDrawerLibraryStatus,
+} from './drawerParts.tsx';
 import {
   BIAS_OPTIONS,
   createBuilderSession,
@@ -55,11 +60,10 @@ import {
 import { openDrawer } from './drawer.ts';
 import { attachRowDrag } from './rowDrag.ts';
 import { estimateSetDurationMs } from './sequencer.ts';
-import { openSetPlanner } from './setlist.ts';
+import { openSetPlanner } from './setlist.tsx';
 import {
   buildTrackMetaMap,
   cancelTransitionPreview,
-  exportLinkNote,
   getTransitionPreviewState,
   hydrateCandidate,
   isPreviewPlaybackUri,
@@ -69,12 +73,8 @@ import {
   previewTransition,
   queueTracks,
   readDomTrackDetails,
-  resolveExportLocations,
   saveAsNewPlaylist,
-  setFileName,
-  setlistText,
   subscribeTransitionPreview,
-  triggerFileDownload,
   type TransitionPreviewState,
   unqueueTracks,
 } from './spotifyActions.ts';
@@ -180,30 +180,6 @@ function hydrateWarmExternalSources(intoMap: Map<string, LoadedSourceEntry>) {
     stillWarm.push(uri);
   }
   savedCombinedExternalUris = savedCombinedExternalUris.filter((u) => stillWarm.includes(u));
-}
-
-function ReactKeyChip({ camelot }: { camelot?: string | null }) {
-  const code = normalizeCamelot(camelot) || '';
-  const colorCode = CONFIG.camelot ? code : '';
-  const style = chipStyle(colorCode);
-  const variant = CONFIG.chipStyle || 'filled';
-  const classes = ['crate-chip', `crate-chip--${variant}`, style ? '' : 'crate-chip--muted']
-    .filter(Boolean)
-    .join(' ');
-  const cssVars = style
-    ? ({
-        '--crate-chip-hue': style.fill,
-        '--crate-chip-ink': style.ink,
-        '--crate-chip-tint': style.tint,
-        '--crate-chip-edge': style.edge,
-      } as any)
-    : undefined;
-
-  return (
-    <span className={classes} style={cssVars}>
-      {compactKeyLabel(code)}
-    </span>
-  );
 }
 
 function BuilderArcGraph({
@@ -329,6 +305,8 @@ function SuggestionRow({
   swapArmed,
   previewAtDrop,
   transitionState,
+  ownedLocations,
+  dlProgress,
   onHearMix,
   onAddOrSwap,
 }: {
@@ -337,6 +315,8 @@ function SuggestionRow({
   swapArmed: boolean;
   previewAtDrop: boolean;
   transitionState: TransitionPreviewState;
+  ownedLocations: ReadonlyMap<string, string>;
+  dlProgress: any;
   onHearMix: (candidate: any) => void;
   onAddOrSwap: (candidate: any) => void;
 }) {
@@ -356,12 +336,18 @@ function SuggestionRow({
   return (
     <div className="crate-drawer__row crate-suggest">
       <div className="crate-picker__title">
+        <TrackCoverThumb cover={candidate.cover} />
         <ReactKeyChip camelot={candidate.camelot} />
         <span className="crate-track">
           <span className="crate-track__title" title={candidate.title}>
             {candidate.title}
           </span>
           <span className="crate-track__sub">
+            <TrackStatusBadge
+              track={candidate}
+              ownedLocations={ownedLocations}
+              dlProgress={dlProgress}
+            />
             <span className="crate-suggest__move" title={fullMoveLabel}>
               <span
                 className={`crate-suggest__fit crate-suggest__fit--${candidate.level}`}
@@ -483,67 +469,38 @@ function BuilderFooter({
   trail,
   dlProgress,
   downloading,
+  ownedLocations,
   onStartDownload,
 }: {
   trail: any[];
   dlProgress: any;
   downloading: boolean;
+  ownedLocations: ReadonlyMap<string, string>;
   onStartDownload: () => void;
 }) {
   const { useState } = getReact();
   const [saving, setSaving] = useState(false);
   const [queuing, setQueuing] = useState(false);
   const [customName, setCustomName] = useState<string | null>(null);
-  const [exportBusy, setExportBusy] = useState<string | null>(null);
-  const [copyStatus, setCopyStatus] = useState<'idle' | 'copied' | 'failed'>('idle');
 
   const defaultName = `Diaton Set (${trail[0]?.title || 'Mix'})`;
   const setName = (customName !== null ? customName.trim() : '') || defaultName;
   const bridgeReady = isBridgeConfigured();
   const dlActive = Boolean(dlProgress?.active || downloading);
   const fmtShort = DOWNLOAD_FORMAT_BY_ID[CONFIG.downloadFormat]?.shortLabel || 'FLAC';
-
-  const runFileExport = async (
-    format: 'm3u8' | 'xml',
-    build: (order: any[], locations: any) => string,
-    mimeType: string,
-  ) => {
-    if (exportBusy) return;
-    setExportBusy(format);
-    try {
-      const locations = await resolveExportLocations(trail);
-      triggerFileDownload(build(trail, locations), setFileName(setName, format), mimeType);
-      const note = exportLinkNote(format, countLinked(trail, locations), trail.length);
-      if (note) notify(note);
-    } finally {
-      setExportBusy(null);
-    }
-  };
+  const missingCount = trail.filter((t) => !isTrackOwned(t, ownedLocations)).length;
+  const allOwned = trail.length > 0 && ownedLocations.size > 0 && missingCount === 0;
+  const downloadLabel = dlActive
+    ? 'Downloading…'
+    : allOwned
+      ? 'All on disk'
+      : ownedLocations.size > 0 && missingCount < trail.length
+        ? `Download ${missingCount} missing (${fmtShort})`
+        : `Download (${fmtShort})`;
 
   return (
     <div className="crate-plan__foot">
-      {dlProgress?.active ? (
-        <div className="crate-plan__dl-status" role="status" aria-live="polite">
-          <div className="crate-plan__dl-body">
-            <span className="crate-plan__dl-counts">
-              {`Downloading ${Math.min(dlProgress.done + 1, Math.max(1, dlProgress.total))} of ${dlProgress.total} (${dlProgress.remaining} left)`}
-            </span>
-            <span className="crate-plan__dl-detail">
-              {dlProgress.currentTitle
-                ? `${dlProgress.stage} · ${dlProgress.currentTitle}`
-                : dlProgress.stage}
-            </span>
-          </div>
-          <button
-            type="button"
-            className="crate-btn crate-btn--ghost crate-btn--small"
-            data-crate-focus="download-cancel"
-            onClick={() => cancelActiveDownloads()}
-          >
-            Cancel
-          </button>
-        </div>
-      ) : null}
+      <DrawerDownloadStatus dlProgress={dlProgress} />
 
       <div className="crate-builder__foot-name">
         <input
@@ -555,6 +512,7 @@ function BuilderFooter({
           value={customName ?? defaultName}
           onChange={(event: any) => setCustomName(event.target.value)}
         />
+        <ExportMenuButton tracks={trail} setName={setName} bridgeReady={bridgeReady} />
       </div>
 
       <div className="crate-drawer__actions">
@@ -616,111 +574,10 @@ function BuilderFooter({
             type="button"
             className="crate-btn"
             data-crate-focus="download"
-            disabled={dlActive}
+            disabled={dlActive || allOwned}
             onClick={onStartDownload}
           >
-            {dlActive ? 'Downloading…' : `Download (${fmtShort})`}
-          </button>
-        ) : null}
-      </div>
-
-      <div className="crate-drawer__actions">
-        <button
-          type="button"
-          className="crate-btn crate-btn--ghost crate-btn--small"
-          data-crate-focus="export:m3u8"
-          disabled={exportBusy === 'm3u8'}
-          onClick={() =>
-            void runFileExport(
-              'm3u8',
-              (order, locations) => exportM3U8(order, { title: setName, locations }),
-              'audio/x-mpegurl;charset=utf-8',
-            )
-          }
-        >
-          M3U8
-        </button>
-
-        <button
-          type="button"
-          className="crate-btn crate-btn--ghost crate-btn--small"
-          data-crate-focus="export:xml"
-          disabled={exportBusy === 'xml'}
-          onClick={() =>
-            void runFileExport(
-              'xml',
-              (order, locations) => exportRekordboxXML(order, { playlistName: setName, locations }),
-              'application/xml;charset=utf-8',
-            )
-          }
-        >
-          Rekordbox XML
-        </button>
-
-        <button
-          type="button"
-          className="crate-btn crate-btn--ghost crate-btn--small"
-          data-crate-focus="export:csv"
-          onClick={() => {
-            triggerFileDownload(
-              exportCSV(trail),
-              setFileName(setName, 'csv'),
-              'text/csv;charset=utf-8',
-            );
-          }}
-        >
-          CSV
-        </button>
-
-        <button
-          type="button"
-          className="crate-btn crate-btn--ghost crate-btn--small"
-          data-crate-focus="export:text"
-          onClick={async () => {
-            try {
-              await navigator.clipboard.writeText(setlistText(trail));
-              setCopyStatus('copied');
-              const timer = setTimeout(() => setCopyStatus('idle'), 1500);
-              (timer as any)?.unref?.();
-            } catch {
-              setCopyStatus('failed');
-              const timer = setTimeout(() => setCopyStatus('idle'), 2000);
-              (timer as any)?.unref?.();
-            }
-          }}
-        >
-          {copyStatus === 'copied'
-            ? 'Copied'
-            : copyStatus === 'failed'
-              ? 'Copy failed'
-              : 'Copy text'}
-        </button>
-
-        {bridgeReady ? (
-          <button
-            type="button"
-            className="crate-btn crate-btn--ghost crate-btn--small"
-            data-crate-focus="export:rb-sync"
-            disabled={exportBusy === 'rb-sync'}
-            onClick={async () => {
-              if (exportBusy) return;
-              setExportBusy('rb-sync');
-              try {
-                const locations = await resolveExportLocations(trail);
-                const xml = exportRekordboxXML(trail, { playlistName: setName, locations });
-                const res = await syncRekordboxXml(xml, setName);
-                const linked = countLinked(trail, locations);
-                notify(
-                  `Synced ${trail.length} tracks (${linked} linked) to ${res?.path || 'rekordbox.xml'}`,
-                );
-              } catch (err: any) {
-                notify(`Could not sync to Rekordbox: ${err?.message || err}`, true);
-              } finally {
-                setExportBusy(null);
-              }
-            }}
-          >
-            Sync to Rekordbox
+            {downloadLabel}
           </button>
         ) : null}
       </div>
@@ -770,7 +627,7 @@ function SetBuilderApp({
   const loadedRef = useRef<Map<string, LoadedSourceEntry>>(initialState.map);
   const queuedByAddRef = useRef<Map<string, Promise<boolean>>>(new Map());
   const loadRef = useRef<LoadJob | null>(null);
-  const suppressRowClickRef = useRef(false);
+  const suppressRowClickUntilRef = useRef(0);
   const pendingFocusKeyRef = useRef<string | null>(null);
   const focusInsideDrawerRef = useRef(false);
 
@@ -1231,10 +1088,7 @@ function SetBuilderApp({
       attachRowDrag(rowNode, idx, nodes, {
         scrollHost: drawer.bodyEl,
         onDrop: (targetIdx: number) => {
-          suppressRowClickRef.current = true;
-          setTimeout(() => {
-            suppressRowClickRef.current = false;
-          }, 0);
+          suppressRowClickUntilRef.current = Date.now() + 120;
           if (targetIdx !== idx) {
             handleMoveTrail(idx, targetIdx, trail[idx]?.uri);
           }
@@ -1285,13 +1139,52 @@ function SetBuilderApp({
   // Sync footer via portal or secondary root.
   const ReactDOM = (globalThis as any).Spicetify?.ReactDOM;
   const hasPortal = typeof ReactDOM?.createPortal === 'function';
+
+  const anchorKey = current?.uri || '';
+  const activeSmartScores = anchorKey ? smartScoresByAnchor[anchorKey] || null : null;
+  const orderedSuggestions = useMemo(() => {
+    if (!activeSmartScores) return suggestions;
+    const rankScoreOf = (candidate: any) => {
+      const s = activeSmartScores[candidate.id] || activeSmartScores[candidate.uri] || null;
+      if (!s) return null;
+      const base = typeof candidate.score === 'number' ? candidate.score : 0.5;
+      return 0.65 * base + 0.35 * Number(s.vibe_score ?? 0.5);
+    };
+    return suggestions.slice().sort((a, b) => {
+      const sa = rankScoreOf(a);
+      const sb = rankScoreOf(b);
+      if (sa === null && sb === null) return 0;
+      if (sa === null) return 1;
+      if (sb === null) return -1;
+      return sb - sa;
+    });
+  }, [suggestions, activeSmartScores]);
+
+  const visibleTracksForOwnership = useMemo(() => {
+    const byUri = new Map<string, any>();
+    for (const t of trail) if (t?.uri) byUri.set(t.uri, t);
+    for (const s of orderedSuggestions) if (s?.uri && !byUri.has(s.uri)) byUri.set(s.uri, s);
+    return Array.from(byUri.values());
+  }, [trailUrisSig, orderedSuggestions]);
+
+  const { decisionsAvailable, ownedLocations } = useDrawerLibraryStatus(
+    visibleTracksForOwnership,
+    drawer.signal,
+    Boolean(dlProgress?.active || downloading),
+  );
+
   const handleStartDownload = async () => {
     setDownloading(true);
     try {
       const currentTrail = session.getPicked();
+      const targets =
+        ownedLocations.size > 0
+          ? currentTrail.filter((t) => !isTrackOwned(t, ownedLocations))
+          : currentTrail;
+      if (targets.length === 0) return;
       await downloadTracks(
-        currentTrail.map((t) => t.uri),
-        { trackMetaMap: buildTrackMetaMap(currentTrail) },
+        targets.map((t) => t.uri),
+        { trackMetaMap: buildTrackMetaMap(targets) },
       );
     } finally {
       if (!drawer.signal.aborted) setDownloading(false);
@@ -1303,6 +1196,7 @@ function SetBuilderApp({
       trail={trail}
       dlProgress={dlProgress}
       downloading={downloading}
+      ownedLocations={ownedLocations}
       onStartDownload={handleStartDownload}
     />
   );
@@ -1358,26 +1252,6 @@ function SetBuilderApp({
     : totalMatching > suggestions.length
       ? `Suggestions · ${count(suggestions.length)} of ${count(totalMatching)}`
       : `Suggestions · ${count(totalMatching)}`;
-
-  const anchorKey = current?.uri || '';
-  const activeSmartScores = anchorKey ? smartScoresByAnchor[anchorKey] || null : null;
-  const orderedSuggestions = useMemo(() => {
-    if (!activeSmartScores) return suggestions;
-    const rankScoreOf = (candidate: any) => {
-      const s = activeSmartScores[candidate.id] || activeSmartScores[candidate.uri] || null;
-      if (!s) return null;
-      const base = typeof candidate.score === 'number' ? candidate.score : 0.5;
-      return 0.65 * base + 0.35 * Number(s.vibe_score ?? 0.5);
-    };
-    return suggestions.slice().sort((a, b) => {
-      const sa = rankScoreOf(a);
-      const sb = rankScoreOf(b);
-      if (sa === null && sb === null) return 0;
-      if (sa === null) return 1;
-      if (sb === null) return -1;
-      return sb - sa;
-    });
-  }, [suggestions, activeSmartScores]);
 
   return (
     <>
@@ -1559,7 +1433,10 @@ function SetBuilderApp({
                         : 'Current opener track'
                     }
                     onClick={(event) => {
-                      if (suppressRowClickRef.current) return;
+                      if (Date.now() < suppressRowClickUntilRef.current) {
+                        suppressRowClickUntilRef.current = 0;
+                        return;
+                      }
                       if ((event.target as HTMLElement | null)?.closest?.('button')) return;
                       if (idx < trail.length - 1) {
                         session.setBranchAnchor(
@@ -1595,12 +1472,18 @@ function SetBuilderApp({
                   >
                     <span className="crate-picker__title">
                       <span className="crate-picker__index">{String(idx + 1)}</span>
+                      <TrackCoverThumb cover={track.cover} />
                       <ReactKeyChip camelot={track.camelot} />
                       <span className="crate-track">
                         <span className="crate-track__title" title={track.title}>
                           {track.title}
                         </span>
                         <span className="crate-track__sub">
+                          <TrackStatusBadge
+                            track={track}
+                            ownedLocations={ownedLocations}
+                            dlProgress={dlProgress}
+                          />
                           {isCurrent && isBranching ? (
                             <span className="crate-builder__branch-badge">Insert after</span>
                           ) : null}
@@ -1936,7 +1819,7 @@ function SetBuilderApp({
                     : sourceName(activeSource)}
                 </span>
               ) : null}
-              {isBridgeConfigured() && totalUnpicked > 0 ? (
+              {decisionsAvailable && totalUnpicked > 0 ? (
                 <button
                   type="button"
                   className="crate-btn crate-btn--ghost crate-btn--small"
@@ -2085,6 +1968,8 @@ function SetBuilderApp({
                         swapArmed={swapIndex !== null}
                         previewAtDrop={previewAtDrop}
                         transitionState={transitionState}
+                        ownedLocations={ownedLocations}
+                        dlProgress={dlProgress}
                         onHearMix={(cand) => {
                           if (!current) return;
                           previewTransition(current, cand, { signal: drawer.signal });
@@ -2181,6 +2066,7 @@ export async function openSetBuilder(anchorUri: string) {
         title: details?.title || 'This track',
         artist: details?.artist || '',
         album: details?.album || '',
+        cover: (details as any)?.cover || '',
         duration_ms: details?.duration_ms ?? null,
       });
     }
@@ -2194,6 +2080,7 @@ export async function openSetBuilder(anchorUri: string) {
         ...anchor,
         title: details.title,
         artist: anchor.artist || details.artist || '',
+        cover: anchor.cover || (details as any)?.cover || '',
       };
     }
   }

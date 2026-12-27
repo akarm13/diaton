@@ -6,6 +6,7 @@ import {
   matchRekordboxTracks,
   syncRekordboxXml,
 } from '../spotify/bridge.ts';
+import { extractCoverUrl } from '../spotify/contextTracks.ts';
 import { parseTrackId } from '../spotify/uri.ts';
 import { getRowTrackMeta } from '../tracklist/rows.ts';
 import { ICON_PLAY } from '../ui/icons.ts';
@@ -577,6 +578,7 @@ export function hydrateCandidate(track) {
   return {
     ...candidate,
     album: track.album || '',
+    cover: track.cover || candidate.cover || '',
     duration_ms: track.duration_ms ?? info?.duration_ms ?? null,
     isrc: track.isrc ?? info?.isrc ?? null,
     year: info?.release_date || track.year || '',
@@ -612,6 +614,7 @@ export function readDomTrackDetails(uri) {
       title: playing.name,
       artist,
       album: playing.album?.name || '',
+      cover: extractCoverUrl(playing),
       duration_ms: playing.duration?.milliseconds ?? null,
     };
   }
@@ -626,6 +629,7 @@ export function readDomTrackDetails(uri) {
         title,
         artist: item?.metadata?.artist_name || '',
         album: item?.metadata?.album_title || '',
+        cover: extractCoverUrl(item),
         duration_ms: Number(item?.metadata?.duration) || null,
       };
     }

@@ -1,5 +1,10 @@
 import { CONFIG, saveConfig } from '../config.ts';
-import { revealRecording, startTransitionRecord, stopTransitionRecord } from '../spotify/bridge.ts';
+import {
+  recordStatus,
+  revealRecording,
+  startTransitionRecord,
+  stopTransitionRecord,
+} from '../spotify/bridge.ts';
 import { el } from '../utils/dom.ts';
 
 /**
@@ -618,6 +623,9 @@ export function initTransitionRecorder(): () => void {
   let activeControls: HTMLElement | null = null;
   let liveRecBtn: HTMLButtonElement | null = null;
   let disposed = false;
+  let capabilityState: 'unknown' | 'checking' | 'available' | 'unavailable' = 'unknown';
+  let lastCapCheckAt = 0;
+  const CAP_RECHECK_TTL_MS = 30_000;
 
   const stopTimer = () => {
     if (timerId !== null) {
@@ -793,6 +801,28 @@ export function initTransitionRecorder(): () => void {
     }
     const { panel, saveBtn } = found;
     if (panel.querySelector(`.${CONTROLS_CLASS}`)) return;
+
+    if (capabilityState !== 'available') {
+      const now = Date.now();
+      if (
+        capabilityState === 'unknown' ||
+        (capabilityState === 'unavailable' && now - lastCapCheckAt >= CAP_RECHECK_TTL_MS)
+      ) {
+        capabilityState = 'checking';
+        lastCapCheckAt = now;
+        void recordStatus()
+          .then((res) => {
+            capabilityState = res?.available ? 'available' : 'unavailable';
+            if (capabilityState === 'available' && !disposed) {
+              scan();
+            }
+          })
+          .catch(() => {
+            capabilityState = 'unavailable';
+          });
+      }
+      return;
+    }
 
     const wrap = el('div', CONTROLS_CLASS);
     activeControls = wrap;

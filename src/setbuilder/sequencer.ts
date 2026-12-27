@@ -170,6 +170,7 @@ export function toCandidate(track, info: any = track) {
   if (validMetric(rating)) out.rating = rating;
   const myTags = info.myTags ?? track.myTags;
   if (Array.isArray(myTags) && myTags.length > 0) out.myTags = myTags;
+  if (typeof track.cover === 'string' && track.cover) out.cover = track.cover;
   return out;
 }
 

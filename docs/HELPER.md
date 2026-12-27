@@ -22,10 +22,11 @@ You need a Tidal subscription.
 2. **Install the helper:**
 
    ```sh
-   uv tool install --python 3.13 "git+https://github.com/akarm13/diaton@v2.2.0#subdirectory=helper"
+   uv tool install --python 3.13 "git+https://github.com/akarm13/diaton@v2.3.0#subdirectory=helper"
    ```
 
-   This puts `diaton-helper` on your PATH, with tiddl and mutagen bundled inside it. The `@v2.2.0`
+   This puts `diaton-helper` on your PATH, with tiddl, mutagen, Pillow, pyrekordbox, and Windows
+   loopback audio bundled inside it. The `@v2.3.0`
    is the Diaton release the helper comes from: the two are released together, and the checklist in
    settings always shows the command for the version of Diaton you have.
 
@@ -76,7 +77,7 @@ that release.
    install command with `--reinstall`:
 
    ```sh
-   uv tool install --reinstall --python 3.13 "git+https://github.com/akarm13/diaton@v2.2.0#subdirectory=helper"
+   uv tool install --reinstall --python 3.13 "git+https://github.com/akarm13/diaton@v2.3.0#subdirectory=helper"
    ```
 
    `uv tool upgrade diaton-helper` does not do this: the helper is installed from a release tag, and
@@ -89,11 +90,10 @@ that release.
    diaton-helper restart
    ```
 
-   On macOS and Linux this restarts the helper that starts at login and waits until the new version
-   answers. On Windows, or if you start the helper yourself with `diaton-helper run`, there is
-   nothing for it to restart: stop the running helper and start it again (on Windows, signing out
-   and back in does that). If `diaton-helper restart` is not recognised, step 1 has not installed
-   the new helper yet: run it again.
+   On macOS, Linux, and Windows this restarts the helper that starts at login and waits until the
+   new version answers. If you started the helper yourself in a terminal with `diaton-helper run`,
+   stop it there and start it again instead. If `diaton-helper restart` is not recognised, step 1
+   has not installed the new helper yet: run it again.
 
 Then choose **Check again** in settings. Your Tidal sign-in, your folder and your download history
 are kept. `diaton-helper status` tells you if the helper that is running is older than the one

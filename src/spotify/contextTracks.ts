@@ -39,7 +39,51 @@ function throwIfAborted(signal) {
   }
 }
 
-function normalise(item, fallbackAlbum: any = '') {
+export function extractCoverUrl(source: any): string {
+  if (!source || typeof source !== 'object') return '';
+  const normalize = (raw: unknown): string => {
+    if (typeof raw !== 'string') return '';
+    const trimmed = raw.trim();
+    if (!trimmed) return '';
+    if (trimmed.startsWith('spotify:image:')) {
+      const hex = trimmed.slice('spotify:image:'.length).trim();
+      return hex ? `https://i.scdn.co/image/${hex}` : '';
+    }
+    return trimmed;
+  };
+
+  const direct =
+    normalize(source.cover) ||
+    normalize(source.metadata?.image_url) ||
+    normalize(source.metadata?.image_small_url) ||
+    normalize(source.metadata?.image_xlarge_url) ||
+    normalize(source.album?.cover?.uri) ||
+    normalize(source.album?.image);
+  if (direct) return direct;
+
+  const lists = [
+    source.album?.images,
+    source.album?.coverArt?.sources,
+    source.coverArt?.sources,
+    source.images,
+  ];
+  for (const list of lists) {
+    if (!Array.isArray(list) || list.length === 0) continue;
+    const valid = list
+      .map((entry: any) => ({
+        url: normalize(entry?.url ?? entry?.uri),
+        w: Number(entry?.width) || 0,
+      }))
+      .filter((entry) => Boolean(entry.url));
+    if (valid.length === 0) continue;
+    // Prefer a compact thumbnail (64px–300px) for 36×36 row rendering, else first available.
+    const medium = valid.find((entry) => entry.w >= 60 && entry.w <= 320);
+    return (medium ?? valid[valid.length - 1]).url;
+  }
+  return '';
+}
+
+function normalise(item, fallbackAlbum: any = '', fallbackCover: any = '') {
   const track = item?.track ?? item;
   const uri = track?.uri;
   if (typeof uri !== 'string' || !uri.startsWith('spotify:track:')) return null;
@@ -53,6 +97,7 @@ function normalise(item, fallbackAlbum: any = '') {
 
   const durationMs =
     track.duration?.milliseconds ?? (Number.isFinite(track.duration_ms) ? track.duration_ms : null);
+  const cover = extractCoverUrl(track) || extractCoverUrl(item) || String(fallbackCover || '');
 
   return {
     uri,
@@ -60,6 +105,7 @@ function normalise(item, fallbackAlbum: any = '') {
     title: track.name ?? track.title ?? '',
     artist: artists,
     album: track.album?.name ?? fallbackAlbum ?? '',
+    cover,
     duration_ms: Number.isFinite(durationMs) && durationMs > 0 ? durationMs : null,
   };
 }
@@ -200,9 +246,10 @@ async function fromClient(pathname, { signal }: any = {}) {
     const album = await platform.AlbumAPI.getAlbum(`spotify:album:${id}`);
     throwIfAborted(signal);
     const albumName = album?.name ?? '';
+    const albumCover = extractCoverUrl(album);
     const items =
       album?.tracks?.items ?? album?.discs?.flatMap((disc) => disc.tracks?.items ?? []) ?? [];
-    return items.map((item) => normalise(item, albumName)).filter(Boolean);
+    return items.map((item) => normalise(item, albumName, albumCover)).filter(Boolean);
   }
 
   if (pathname === '/collection/tracks') {
@@ -224,7 +271,7 @@ function looksLikeRawUri(value: unknown): boolean {
 export async function fetchTrackDetails(uris: string[], { signal }: any = {}) {
   const result = new Map<
     string,
-    { title: string; artist: string; album: string; duration_ms: number | null }
+    { title: string; artist: string; album: string; cover?: string; duration_ms: number | null }
   >();
   const ids: string[] = [];
   const uriById = new Map<string, string>();
@@ -241,6 +288,7 @@ export async function fetchTrackDetails(uris: string[], { signal }: any = {}) {
   if (playing?.uri && playing?.name) {
     const pId = parseTrackId(playing.uri);
     if (pId && uriById.has(pId)) {
+      const playingCover = extractCoverUrl(playing);
       result.set(uriById.get(pId)!, {
         title: playing.name,
         artist: (playing.artists || [])
@@ -248,6 +296,7 @@ export async function fetchTrackDetails(uris: string[], { signal }: any = {}) {
           .filter(Boolean)
           .join(', '),
         album: playing.album?.name || '',
+        ...(playingCover ? { cover: playingCover } : {}),
         duration_ms: playing.duration?.milliseconds ?? null,
       });
     }
@@ -265,6 +314,7 @@ export async function fetchTrackDetails(uris: string[], { signal }: any = {}) {
       for (const track of data?.tracks ?? []) {
         if (!track?.id || !track?.name) continue;
         const uri = uriById.get(track.id) ?? `spotify:track:${track.id}`;
+        const trackCover = extractCoverUrl(track);
         result.set(uri, {
           title: track.name,
           artist: (track.artists || [])
@@ -272,6 +322,7 @@ export async function fetchTrackDetails(uris: string[], { signal }: any = {}) {
             .filter(Boolean)
             .join(', '),
           album: track.album?.name || '',
+          ...(trackCover ? { cover: trackCover } : {}),
           duration_ms: Number.isFinite(track.duration_ms) ? track.duration_ms : null,
         });
       }
@@ -298,6 +349,7 @@ function fromDom() {
       title: meta?.title || '',
       artist: meta?.artist || '',
       album: meta?.album || '',
+      cover: meta?.cover || '',
       duration_ms: meta?.duration_ms ?? null,
     });
   }
@@ -341,6 +393,7 @@ export async function loadContextTracks({ onProgress, signal }: any = {}) {
           if (looksLikeRawUri(track.title)) track.title = fetched.title;
           if (!track.artist && fetched.artist) track.artist = fetched.artist;
           if (!track.album && fetched.album) track.album = fetched.album;
+          if (!track.cover && fetched.cover) track.cover = fetched.cover;
           if (!track.duration_ms && fetched.duration_ms) track.duration_ms = fetched.duration_ms;
         }
         if (looksLikeRawUri(track.title)) {

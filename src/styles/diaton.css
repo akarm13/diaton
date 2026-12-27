@@ -625,7 +625,7 @@
   gap: var(--crate-s2);
   padding: var(--crate-s1) 0 var(--crate-s3);
   margin-bottom: var(--crate-s3);
-  background-color: var(--crate-surface);
+  background-color: var(--spice-player, var(--spice-card, #282828));
   border-bottom: 1px solid var(--crate-border);
   font-family: var(--crate-font);
 }
@@ -899,6 +899,41 @@
   font-size: var(--crate-fs-small);
   user-select: all;
 }
+.crate-setup__caps {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--crate-s2);
+  margin-top: var(--crate-s3);
+  padding-top: var(--crate-s2);
+  border-top: 1px solid var(--crate-border);
+}
+.crate-setup__cap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 10px;
+  border-radius: var(--crate-r-pill);
+  background: var(--crate-surface-field);
+  color: var(--crate-muted);
+  font-size: var(--crate-fs-small);
+  font-weight: var(--crate-fw-medium);
+}
+.crate-setup__cap--on {
+  color: var(--crate-text);
+}
+.crate-setup__cap-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--crate-r-pill);
+  background: var(--crate-muted);
+  opacity: 0.55;
+  flex: 0 0 auto;
+}
+.crate-setup__cap--on .crate-setup__cap-dot {
+  background: var(--crate-status-ok);
+  opacity: 1;
+}
 .crate-setup__actions {
   display: flex;
   gap: var(--crate-s2);
@@ -1046,15 +1081,52 @@
 /* Ellipsis only works on the element holding the text, not on the flex row around it, so a long
      title used to be cut off mid-letter ("Sodium Nights — H"). The text takes the slack and ends in
      an ellipsis instead; the badge and the index keep their width. */
-.crate-picker__title > :not(.crate-chip):not(.crate-picker__index),
+.crate-picker__title > :not(.crate-chip):not(.crate-picker__index):not(.crate-cover),
 .crate-picker__title > div > * {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.crate-picker__title > :not(.crate-chip):not(.crate-picker__index) {
+.crate-picker__title > :not(.crate-chip):not(.crate-picker__index):not(.crate-cover) {
   flex: 1 1 auto;
+}
+.crate-cover {
+  width: 36px;
+  height: 36px;
+  flex: 0 0 36px;
+  border-radius: 4px;
+  object-fit: cover;
+  background: var(--crate-surface-field);
+  display: block;
+}
+.crate-cover--fallback {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--crate-muted);
+}
+.crate-owned-badge {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  color: var(--crate-accent);
+  line-height: 1;
+}
+.crate-row-dl-badge {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  padding: 0 5px;
+  border-radius: var(--crate-r-sm);
+  background: var(--crate-surface-chip-muted);
+  color: var(--crate-accent);
+  font-size: var(--crate-fs-micro);
+  font-weight: var(--crate-fw-bold);
+  font-variant-numeric: tabular-nums;
+}
+[data-crate-uri].crate-row-downloading {
+  box-shadow: inset 2px 0 0 var(--crate-accent);
 }
 /* One width for every compact badge in a list, so the titles beside 8A and 12A line up. */
 .crate-drawer .crate-picker__title > .crate-chip {
@@ -1518,6 +1590,18 @@
 .crate-drawer__seam-icon {
   display: inline-flex;
   flex: 0 0 auto;
+}
+.crate-drawer .crate-seam__mix {
+  width: 26px;
+  min-height: 24px;
+  padding: 0;
+  color: var(--crate-muted);
+  opacity: 0.65;
+}
+.crate-drawer__seam:hover .crate-seam__mix,
+.crate-drawer .crate-seam__mix:focus-visible,
+.crate-drawer .crate-seam__mix.crate-suggest__mix--active {
+  opacity: 1;
 }
 .crate-drawer__actions {
   display: inline-flex;
@@ -2171,6 +2255,112 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.crate-export-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+.crate-export-wrap > .crate-btn {
+  gap: 5px;
+}
+.crate-export-wrap__chevron {
+  display: inline-flex;
+  align-items: center;
+  color: var(--crate-muted);
+  transition: transform var(--crate-dur) var(--crate-ease);
+}
+.crate-export-wrap__chevron--open {
+  transform: rotate(180deg);
+}
+.crate-export-menu {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  right: 0;
+  z-index: 12;
+  min-width: 192px;
+  padding: var(--crate-s1);
+  border: 1px solid var(--crate-border-strong);
+  border-radius: var(--crate-r-md);
+  background: var(--crate-surface);
+  box-shadow: var(--crate-shadow-2);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.crate-export-menu[hidden] {
+  display: none;
+}
+.crate-export-menu__item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--crate-s3);
+  width: 100%;
+  min-height: 34px;
+  padding: 0 var(--crate-s3);
+  border: 0;
+  border-radius: var(--crate-r-sm);
+  background: transparent;
+  color: var(--crate-text);
+  font-family: var(--crate-font);
+  font-size: var(--crate-fs-body);
+  font-weight: var(--crate-fw-regular);
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--crate-dur) var(--crate-ease);
+}
+.crate-export-menu__item:hover:not(:disabled),
+.crate-export-menu__item:focus-visible {
+  background: var(--crate-hover-strong);
+}
+.crate-export-menu__item:focus-visible {
+  outline: 2px solid var(--crate-text);
+  outline-offset: -2px;
+}
+.crate-export-menu__item:disabled {
+  opacity: var(--crate-dim-opacity);
+  cursor: not-allowed;
+}
+.crate-export-menu__ext {
+  color: var(--crate-muted);
+  font-size: var(--crate-fs-micro);
+  font-variant-numeric: tabular-nums;
+}
+
+.crate-dl-bar {
+  position: relative;
+  width: 100%;
+  height: 4px;
+  margin: 3px 0 2px;
+  border-radius: var(--crate-r-pill);
+  background: var(--crate-hover-strong);
+  overflow: hidden;
+}
+.crate-dl-bar[hidden] {
+  display: none;
+}
+.crate-dl-bar__fill {
+  height: 100%;
+  width: 0%;
+  border-radius: var(--crate-r-pill);
+  background: var(--crate-accent);
+  transition: width 180ms linear;
+}
+@keyframes crateDlPulse {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(270%);
+  }
+}
+.crate-dl-bar--indeterminate .crate-dl-bar__fill {
+  width: 38%;
+  transition: none;
+  animation: crateDlPulse 1.15s ease-in-out infinite;
 }
 
 /* --- floating download progress pill --------------------------------------- */
