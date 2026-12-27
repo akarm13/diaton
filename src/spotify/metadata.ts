@@ -460,8 +460,9 @@ function mergeTrackRecord(id, existing, feature, attr, meta, now) {
   return merged;
 }
 
-async function fetchNetworkBatch(idsToFetch, { signal }: any = {}) {
-  if (!idsToFetch.length || signal?.aborted) return;
+async function fetchNetworkBatch(idsToFetch, { signal }: any = {}): Promise<Map<string, any>> {
+  const resolved = new Map<string, any>();
+  if (!idsToFetch.length || signal?.aborted) return resolved;
 
   // All three at once: Spotify's mixing data for key and tempo, audio-features for the descriptors
   // (energy, danceability...) and as a fallback, kind-10 metadata for ISRC, year and popularity.
@@ -471,7 +472,7 @@ async function fetchNetworkBatch(idsToFetch, { signal }: any = {}) {
     getAudioAttributesDetailed(idsToFetch, { signal }),
   ]);
 
-  if (signal?.aborted) return;
+  if (signal?.aborted) return resolved;
 
   const featuresById = new Map();
   if (featuresOutcome.status === 'fulfilled') {
@@ -502,7 +503,7 @@ async function fetchNetworkBatch(idsToFetch, { signal }: any = {}) {
     attributesOutcome.status === 'fulfilled' && !attributesOutcome.value.failedIds.has(id);
   const metadataAnswered = metadataOutcome.status === 'fulfilled';
 
-  if (signal?.aborted) return;
+  if (signal?.aborted) return resolved;
 
   const now = Date.now();
   const idbUpdates = [];
@@ -528,6 +529,7 @@ async function fetchNetworkBatch(idsToFetch, { signal }: any = {}) {
       if (analysisAnswered && metadataAnswered) delete merged.partial;
       else merged.partial = true;
       trackDb[id] = merged;
+      resolved.set(id, merged);
       idbUpdates.push({ id, val: merged });
     }
   }
@@ -535,6 +537,7 @@ async function fetchNetworkBatch(idsToFetch, { signal }: any = {}) {
   if (idbUpdates.length > 0) {
     await persistRecords(idbUpdates);
   }
+  return resolved;
 }
 
 export async function getTrackInfoBatch(ids, { signal }: any = {}) {
@@ -542,6 +545,13 @@ export async function getTrackInfoBatch(ids, { signal }: any = {}) {
 
   const uniqueIds: any[] = Array.from(new Set(ids.filter(Boolean)));
   const now = Date.now();
+  const localResolved = new Map<string, any>();
+
+  for (const id of uniqueIds) {
+    if (trackDb[id] && !isNegativeMiss(trackDb[id])) {
+      localResolved.set(id, trackDb[id]);
+    }
+  }
 
   // 1. Identify IDs not satisfied in memory (neither complete in trackDb nor active negative miss).
   const needsIdb = uniqueIds.filter((id) => {
@@ -564,6 +574,7 @@ export async function getTrackInfoBatch(ids, { signal }: any = {}) {
         }
       } else if (isInfoComplete(item.val) || !trackDb[item.id]) {
         trackDb[item.id] = item.val;
+        localResolved.set(item.id, item.val);
       }
     }
     // An expired miss is never read again; if the track still has no analysis a new one replaces it.
@@ -571,12 +582,15 @@ export async function getTrackInfoBatch(ids, { signal }: any = {}) {
   }
 
   // 3. Split remaining work into already-in-flight IDs vs fresh IDs to fetch now.
-  const waitingOn = [];
+  const waitingOn: Array<Promise<Map<string, any> | undefined>> = [];
   const idsToFetch = [];
   const joinedIds = [];
 
   for (const id of uniqueIds) {
-    if (isInfoComplete(trackDb[id])) continue;
+    if (isInfoComplete(trackDb[id])) {
+      localResolved.set(id, trackDb[id]);
+      continue;
+    }
     if (getNegativeMiss(id, now)) continue;
     const existingFlight = inFlight.get(id);
     if (existingFlight) {
@@ -587,15 +601,26 @@ export async function getTrackInfoBatch(ids, { signal }: any = {}) {
     }
   }
 
+  const absorbSettled = (outcomes: PromiseSettledResult<Map<string, any> | undefined>[]) => {
+    for (const outcome of outcomes) {
+      if (outcome.status === 'fulfilled' && outcome.value instanceof Map) {
+        for (const [k, v] of outcome.value) {
+          localResolved.set(k, v);
+        }
+      }
+    }
+  };
+
   // 4. Launch coalesced network fetch for fresh IDs.
   const launch = (batchIds) => {
     const batchPromise = (async () => {
       try {
-        await fetchNetworkBatch(batchIds, { signal });
+        return await fetchNetworkBatch(batchIds, { signal });
       } catch (error: any) {
         if (error?.name !== 'AbortError') {
           console.error('Diaton: Error fetching batch track info:', error);
         }
+        return undefined;
       } finally {
         for (const id of batchIds) inFlight.delete(id);
       }
@@ -612,7 +637,7 @@ export async function getTrackInfoBatch(ids, { signal }: any = {}) {
   }
 
   if (waitingOn.length > 0) {
-    await Promise.allSettled(waitingOn);
+    absorbSettled(await Promise.allSettled(waitingOn));
   }
 
   // 5. A batch we joined ran under its starter's signal, so navigation may have aborted it although
@@ -620,19 +645,20 @@ export async function getTrackInfoBatch(ids, { signal }: any = {}) {
   // one pass and no loop, so a request that keeps failing is not hammered.
   if (joinedIds.length > 0 && !signal?.aborted) {
     const retryNow = Date.now();
-    const retryWaits = new Set();
+    const retryWaits = new Set<Promise<Map<string, any> | undefined>>();
     const retryIds = [];
     for (const id of joinedIds) {
-      if (isInfoComplete(trackDb[id]) || getNegativeMiss(id, retryNow)) continue;
+      const known = trackDb[id] ?? localResolved.get(id);
+      if (isInfoComplete(known) || getNegativeMiss(id, retryNow)) continue;
       // Another waiter of the same batch got here first; its fetch covers this id too.
       if (inFlight.has(id)) retryWaits.add(inFlight.get(id));
       else retryIds.push(id);
     }
     if (retryIds.length > 0) retryWaits.add(launch(retryIds));
-    if (retryWaits.size > 0) await Promise.allSettled([...retryWaits]);
+    if (retryWaits.size > 0) absorbSettled(await Promise.allSettled([...retryWaits]));
   }
 
-  return ids.map((id) => trackDb[id] ?? null);
+  return ids.map((id) => trackDb[id] ?? localResolved.get(id) ?? null);
 }
 
 export async function getTrackInfo(id, { signal }: any = {}) {

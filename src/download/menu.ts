@@ -14,6 +14,7 @@ import {
   tidalTrackUrl,
   waitForJob,
 } from '../spotify/bridge.ts';
+import { readDomTrackDetails } from '../setbuilder/spotifyActions.ts';
 import { isTrackUri, parseTrackId } from '../spotify/uri.ts';
 import { dismissAllPopovers, ESCAPE_PRIORITY, pushEscapeHandler } from '../ui/overlays.ts';
 import { openSettings } from '../ui/settings.tsx';
@@ -143,6 +144,10 @@ function formatDurationDelta(candidateSeconds, expectedDurationMs) {
 }
 
 function readDomTrackMeta(uri) {
+  const details = readDomTrackDetails(uri);
+  if (details && (details.title || details.artist || details.album)) {
+    return details;
+  }
   if (typeof document === 'undefined' || typeof document.querySelector !== 'function') return null;
   const rows = document.querySelectorAll?.('[data-crate-uri]') ?? [];
   for (const row of rows) {
@@ -152,7 +157,7 @@ function readDomTrackMeta(uri) {
       .map((node: any) => node.textContent?.trim())
       .filter(Boolean);
     const album = row.querySelector?.('a[href*="/album/"]')?.textContent?.trim() || '';
-    return { title, artist: artistLinks.join(', '), album };
+    return { title, artist: artistLinks.join(', '), album, duration_ms: null };
   }
   return null;
 }
@@ -188,7 +193,9 @@ export function buildTrackMetadata(uri, trackMetaMap: any = null) {
       ? hint.duration_ms
       : Number.isFinite(info?.duration_ms) && info.duration_ms > 0
         ? info.duration_ms
-        : null;
+        : Number.isFinite(domMeta?.duration_ms) && domMeta.duration_ms > 0
+          ? domMeta.duration_ms
+          : null;
   const bpm =
     Number.isFinite(info?.tempo) && info.tempo > 0
       ? info.tempo

@@ -1787,5 +1787,200 @@ class TestMultiFormatDownloads(unittest.TestCase):
         self.assertEqual(saved["m4a"]["----:com.apple.iTunes:initialkey"], [b"8A"])
 
 
+class TestParallelDirectDownloader(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmpdir = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmpdir.name)
+
+    def tearDown(self) -> None:
+        self.tmpdir.cleanup()
+
+    def test_parse_stream_manifest_supports_bts_and_dash_and_rejects_drm(self) -> None:
+        import base64
+
+        bts_json = json.dumps(
+            {
+                "mimeType": "audio/flac",
+                "codecs": "flac",
+                "encryptionType": "NONE",
+                "urls": ["https://cdn.example/track.flac"],
+            }
+        ).encode("utf-8")
+        urls, codecs, ext = matcher.parse_stream_manifest(
+            {
+                "manifestMimeType": "application/vnd.tidal.bts",
+                "audioQuality": "LOSSLESS",
+                "manifest": base64.b64encode(bts_json).decode("ascii"),
+            }
+        )
+        self.assertEqual(urls, ["https://cdn.example/track.flac"])
+        self.assertEqual(codecs, "flac")
+        self.assertEqual(ext, ".flac")
+
+        # Encrypted streams raise so download_with_tiddl can fall back cleanly.
+        drm_json = json.dumps(
+            {
+                "mimeType": "audio/flac",
+                "codecs": "flac",
+                "encryptionType": "WIDEVINE",
+                "urls": ["https://cdn.example/enc.flac"],
+            }
+        ).encode("utf-8")
+        with self.assertRaises(RuntimeError):
+            matcher.parse_stream_manifest(
+                {
+                    "manifestMimeType": "application/vnd.tidal.bts",
+                    "audioQuality": "LOSSLESS",
+                    "manifest": base64.b64encode(drm_json).decode("ascii"),
+                }
+            )
+
+        # MPEG-DASH Hi-Res manifest expands initialization + SegmentTimeline repeats.
+        mpd = """<?xml version="1.0" encoding="UTF-8"?>
+        <MPD xmlns="urn:mpeg:dash:schema:mpd:2011">
+          <Period>
+            <AdaptationSet>
+              <Representation id="1" codecs="flac">
+                <SegmentTemplate initialization="https://cdn.example/0.mp4"
+                                 media="https://cdn.example/$Number$.mp4"
+                                 startNumber="1">
+                  <SegmentTimeline>
+                    <S d="192000" r="2"/>
+                    <S d="96000"/>
+                  </SegmentTimeline>
+                </SegmentTemplate>
+              </Representation>
+            </AdaptationSet>
+          </Period>
+        </MPD>"""
+        dash_urls, dash_codecs, dash_ext = matcher.parse_stream_manifest(
+            {
+                "manifestMimeType": "application/dash+xml",
+                "audioQuality": "HI_RES_LOSSLESS",
+                "manifest": base64.b64encode(mpd.encode("utf-8")).decode("ascii"),
+            }
+        )
+        self.assertEqual(
+            dash_urls,
+            [f"https://cdn.example/{i}.mp4" for i in range(0, 5)],
+        )
+        self.assertEqual(dash_codecs, "flac")
+        self.assertEqual(dash_ext, ".m4a")
+
+    def test_transcode_formats_request_cd_lossless_instead_of_hires_dash(self) -> None:
+        self.assertEqual(matcher.FORMAT_TIDDL_QUALITY["flac"], "max")
+        self.assertEqual(matcher.FORMAT_TIDDL_QUALITY["flac16"], "high")
+        self.assertEqual(matcher.FORMAT_TIDDL_QUALITY["aiff"], "high")
+        self.assertEqual(matcher.FORMAT_TIDDL_QUALITY["wav"], "high")
+        self.assertEqual(matcher.FORMAT_TIDDL_QUALITY["mp3"], "high")
+        self.assertEqual(matcher.FORMAT_TIDDL_QUALITY["m4a"], "normal")
+
+    def test_parallel_range_and_dash_downloads_reassemble_exact_bytes(self) -> None:
+        import base64
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        # 2.5 MB deterministic payload starting with native FLAC magic bytes.
+        payload = b"fLaC" + bytes((i * 31) % 251 for i in range(2_600_000))
+        segments = [b"fLaC-init-"] + [f"seg-{i:02d}-data|".encode("ascii") * 500 for i in range(1, 9)]
+        range_headers_seen: list[str] = []
+        lock = threading.Lock()
+
+        class RangeHandler(BaseHTTPRequestHandler):
+            def log_message(self, fmt: str, *args: Any) -> None:
+                return
+
+            def do_GET(self) -> None:
+                if self.path == "/stream.flac":
+                    rng = self.headers.get("Range")
+                    if rng:
+                        with lock:
+                            range_headers_seen.append(rng)
+                        m = matcher.re.match(r"bytes=(\d+)-(\d+)", rng)
+                        assert m is not None
+                        lo, hi = int(m.group(1)), min(len(payload) - 1, int(m.group(2)))
+                        chunk = payload[lo : hi + 1]
+                        self.send_response(206)
+                        self.send_header("Accept-Ranges", "bytes")
+                        self.send_header("Content-Range", f"bytes {lo}-{hi}/{len(payload)}")
+                        self.send_header("Content-Length", str(len(chunk)))
+                        self.end_headers()
+                        self.wfile.write(chunk)
+                        return
+                    self.send_response(200)
+                    self.send_header("Content-Length", str(len(payload)))
+                    self.end_headers()
+                    self.wfile.write(payload)
+                    return
+
+                if self.path.startswith("/dash/"):
+                    idx = int(self.path.split("/")[-1].split(".")[0])
+                    seg = segments[idx]
+                    self.send_response(200)
+                    self.send_header("Content-Length", str(len(seg)))
+                    self.end_headers()
+                    self.wfile.write(seg)
+                    return
+
+                self.send_response(404)
+                self.end_headers()
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), RangeHandler)
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            bts_manifest = base64.b64encode(
+                json.dumps(
+                    {
+                        "mimeType": "audio/flac",
+                        "codecs": "flac",
+                        "encryptionType": "NONE",
+                        "urls": [f"http://127.0.0.1:{port}/stream.flac"],
+                    }
+                ).encode("utf-8")
+            ).decode("ascii")
+
+            class DirectFakeClient:
+                def get_playback_info(self, tidal_id: str | int, audio_quality: str = "LOSSLESS"):
+                    return {
+                        "trackId": int(tidal_id),
+                        "audioQuality": "LOSSLESS",
+                        "manifestMimeType": "application/vnd.tidal.bts",
+                        "manifest": bts_manifest,
+                    }
+
+                def get_track(self, tidal_id: str | int):
+                    return {
+                        "id": int(tidal_id),
+                        "title": "Hypnotic Loop",
+                        "version": "Extended Mix",
+                        "artists": [{"name": "DJ Test"}],
+                        "album": {"title": "Warehouse EP", "releaseDate": "2026-04-01"},
+                    }
+
+            with mock.patch.object(matcher, "_write_catalog_metadata"):
+                out_flac, existed = matcher.download_with_tiddl(
+                    555,
+                    download_root=self.root,
+                    output_format="flac16",
+                    tidal_client=DirectFakeClient(),  # type: ignore[arg-type]
+                )
+
+            self.assertFalse(existed)
+            self.assertEqual(out_flac.name, "DJ Test - Hypnotic Loop (Extended Mix) [555].flac")
+            self.assertEqual(out_flac.read_bytes(), payload)
+            # Probe (bytes=0-0) plus multi-part parallel Range requests (> 2 parts for 2.6 MB).
+            self.assertGreaterEqual(len(range_headers_seen), 3)
+
+            # Also verify stdlib parallel DASH segment assembly in exact index order.
+            dash_dest = self.root / "dash_assembled.bin"
+            dash_urls = [f"http://127.0.0.1:{port}/dash/{i}.mp4" for i in range(len(segments))]
+            matcher._download_urls_stdlib(dash_urls, dash_dest, connections=4)
+            self.assertEqual(dash_dest.read_bytes(), b"".join(segments))
+        finally:
+            server.shutdown()
+            server.server_close()
+
+
 if __name__ == "__main__":
     unittest.main()

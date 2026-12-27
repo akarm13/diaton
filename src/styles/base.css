@@ -1,3 +1,7 @@
+[hidden] {
+  display: none !important;
+}
+
 .crate-chip {
   display: inline-flex;
   align-items: center;

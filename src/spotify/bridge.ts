@@ -28,11 +28,13 @@ export const HELPER_RESTART_COMMAND = 'diaton-helper restart';
  * release that changes the helper in a way the extension depends on; it can never be newer than
  * `VERSION`, since that is the helper the commands above install.
  */
-export const MIN_HELPER_VERSION = '1.2.0';
+export const MIN_HELPER_VERSION = '2.1.2';
 export const UV_INSTALL_URL = 'https://docs.astral.sh/uv/getting-started/installation/';
 export const FFMPEG_URL = 'https://ffmpeg.org/download.html';
 
 const POLL_INTERVAL_MS = 2000;
+const LOCAL_POLL_INTERVAL_MS = 350;
+const LOCAL_INITIAL_POLL_DELAY_MS = 150;
 // The helper works through its queue one job at a time and allows a job 300 s to download plus
 // 180 s to transcode. It stamps a job only when its status changes, so "no progress" is measured
 // per status: how long it may sit in the queue, and how long it may run. The cap bounds both.
@@ -306,7 +308,7 @@ export async function waitForJob(
   {
     onUpdate,
     signal,
-    pollIntervalMs = POLL_INTERVAL_MS,
+    pollIntervalMs,
     timeoutMs = POLL_TIMEOUT_MS,
     queuedTimeoutMs = POLL_QUEUED_TIMEOUT_MS,
     runningTimeoutMs = POLL_RUNNING_TIMEOUT_MS,
@@ -314,6 +316,9 @@ export async function waitForJob(
   }: any = {},
 ) {
   const started = Date.now();
+  const local = isLocalHelper();
+  const steadyPollMs = pollIntervalMs ?? (local ? LOCAL_POLL_INTERVAL_MS : POLL_INTERVAL_MS);
+  let polls = 0;
   let progressAt = started;
   let lastStamp = null;
   let lastStatus = null;
@@ -323,6 +328,7 @@ export async function waitForJob(
     if (signal?.aborted) {
       throw signal.reason ?? new DOMException('Aborted', 'AbortError');
     }
+    polls += 1;
 
     try {
       const job = await fetchJob(id, { signal });
@@ -355,7 +361,11 @@ export async function waitForJob(
       );
     }
 
-    await abortableSleep(pollIntervalMs, signal);
+    const delayMs =
+      pollIntervalMs == null && local && polls === 1
+        ? Math.min(LOCAL_INITIAL_POLL_DELAY_MS, steadyPollMs)
+        : steadyPollMs;
+    await abortableSleep(delayMs, signal);
   }
 }
 

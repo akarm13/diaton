@@ -13,6 +13,7 @@ import { hasActiveNegativeMiss, onCacheCleared, trackDb } from '../data/trackCac
 import { getRowTrackMeta } from '../tracklist/rows.ts';
 
 const CHUNK = 100;
+const CONCURRENT_METADATA_CHUNKS = 3;
 const PAGE_SIZE = 200;
 const MAX_PAGES = 100;
 // Leading tracks compared to tell a repeated first page from a track that merely recurs.
@@ -378,20 +379,41 @@ async function withTrackInfo(list, { onProgress, signal }: any = {}) {
   const missing = tracks.map((track) => track.id).filter((id) => !infoById.has(id));
   let hadBatchError = false;
 
-  for (let i = 0; i < missing.length; i += CHUNK) {
+  throwIfAborted(signal);
+  if (missing.length > 0) {
+    onProgress?.({ done: 0, total: missing.length });
     throwIfAborted(signal);
-    onProgress?.({ done: i, total: missing.length });
-    const chunk = missing.slice(i, i + CHUNK);
-    try {
-      const infos = await getTrackInfoBatch(chunk, { signal });
-      chunk.forEach((id, index) => {
-        if (infos[index]) infoById.set(id, infos[index]);
-      });
-    } catch (error: any) {
-      if (error?.name === 'AbortError' || signal?.aborted) throw error;
-      hadBatchError = true;
-      console.warn('Diaton: metadata batch failed', error);
-    }
+
+    let nextOffset = 0;
+    let completed = 0;
+    const workerCount = Math.min(CONCURRENT_METADATA_CHUNKS, Math.ceil(missing.length / CHUNK));
+
+    const runWorker = async () => {
+      while (nextOffset < missing.length) {
+        throwIfAborted(signal);
+        const start = nextOffset;
+        nextOffset += CHUNK;
+        const chunk = missing.slice(start, start + CHUNK);
+        try {
+          const infos = await getTrackInfoBatch(chunk, { signal });
+          chunk.forEach((id, index) => {
+            if (infos[index]) infoById.set(id, infos[index]);
+          });
+        } catch (error: any) {
+          if (error?.name === 'AbortError' || signal?.aborted) throw error;
+          hadBatchError = true;
+          console.warn('Diaton: metadata batch failed', error);
+        }
+        throwIfAborted(signal);
+        completed += chunk.length;
+        if (completed < missing.length) {
+          onProgress?.({ done: completed, total: missing.length });
+          throwIfAborted(signal);
+        }
+      }
+    };
+
+    await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
   }
   throwIfAborted(signal);
   onProgress?.({ done: missing.length, total: missing.length });

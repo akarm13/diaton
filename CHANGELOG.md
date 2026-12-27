@@ -1,5 +1,14 @@
 # Changelog
 
+## v2.1.2
+
+### Parallel download engine & extension latency fixes
+
+- Replaced the single-connection `tiddl` CLI stream download in `diaton-helper` with an in-process 16-connection HTTP `Range` and 16-way concurrent MPEG-DASH downloader (`tiddl` CLI retained as fallback), cutting ~25–35 MB lossless/transcoded downloads from ~75–105 seconds down to ~9–14 seconds against Tidal's per-socket stream pacing.
+- Switched `AIFF`, `WAV`, and `MP3` source fetches from 24-bit/192 kHz DASH (`max`) to 16-bit/44.1 kHz lossless (`high`), skipped redundant `ffmpeg` remuxing on native `.flac` streams, embedded `640×640` album cover art concurrently during the audio transfer, and included remix/version tags in output filenames.
+- Fixed right-click download metadata extraction to read track titles and durations from Spotify's React fiber when rows omit `<a href="/track/...">` links, restoring track titles in the download progress pill and non-ISRC Tidal search queries.
+- Lowered local helper job polling from `2,000 ms` to `150 ms` initial / `350 ms` steady, parallelized 100-track crate metadata enrichment (`3` concurrent batches) with LRU-eviction-safe batch resolution, and added `[hidden] { display: none !important; }` so hidden button controls never stay visible on the completed download pill.
+
 ## v2.1.1
 
 ### Overlay coordination, tracklist alignment & popovers

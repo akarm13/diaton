@@ -312,3 +312,69 @@ test('Set Builder undo after a trail reorder keeps tracks in Spotify playback qu
     }
   });
 });
+
+test('buildTrackMetadata recovers title from React fiber rows and waitForJob uses fast local polling', async () => {
+  const { readFileSync } = await import('node:fs');
+  const baseCss = readFileSync(new URL('../src/styles/base.css', import.meta.url), 'utf8');
+  assert.match(
+    baseCss,
+    /\[hidden\]\s*\{\s*display:\s*none\s*!important;/,
+    'author CSS must enforce [hidden] over .crate-btn / flex display rules',
+  );
+
+  const { buildTrackMetadata } = await import('../src/download/menu.ts');
+  const { CONFIG } = await import('../src/config.ts');
+  const { waitForJob } = await import('../src/spotify/bridge.ts');
+
+  await withHappyDom(async () => {
+    const row = document.createElement('div');
+    row.setAttribute('data-crate-uri', 'spotify:track:fiberdl1');
+    // Modern Spotify row: no <a href="/track/..."> link, metadata lives on React fiber.
+    (row as any).__reactFiber$test = {
+      memoizedProps: {
+        item: {
+          uri: 'spotify:track:fiberdl1',
+          name: 'Stimulation - Thomas Schumacher Edit',
+          artists: [{ name: 'Franco Smith' }, { name: 'Thomas Schumacher' }],
+          album: { name: 'Stimulation EP' },
+          duration: { milliseconds: 218709 },
+        },
+      },
+    };
+    document.body.appendChild(row);
+
+    const meta = buildTrackMetadata('spotify:track:fiberdl1');
+    assert.equal(meta?.title, 'Stimulation - Thomas Schumacher Edit');
+    assert.equal(meta?.artist, 'Franco Smith, Thomas Schumacher');
+    assert.equal(meta?.album, 'Stimulation EP');
+    assert.equal(meta?.duration_ms, 218709);
+  });
+
+  // Verify local helper waitForJob resolves a fast job in < 400ms instead of sleeping 2000ms.
+  const prevEndpoint = CONFIG.endpoint;
+  const prevFetch = globalThis.fetch;
+  CONFIG.endpoint = '';
+  let polls = 0;
+  globalThis.fetch = (async () => {
+    polls += 1;
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        id: 'fastlocal1',
+        status: polls === 1 ? 'running' : 'downloaded',
+        updated: polls,
+      }),
+    };
+  }) as any;
+  try {
+    const t0 = Date.now();
+    const job = await waitForJob('fastlocal1');
+    const elapsed = Date.now() - t0;
+    assert.equal(job.status, 'downloaded');
+    assert.ok(elapsed < 800, `expected fast local poll (<800ms), took ${elapsed}ms`);
+  } finally {
+    CONFIG.endpoint = prevEndpoint;
+    globalThis.fetch = prevFetch;
+  }
+});

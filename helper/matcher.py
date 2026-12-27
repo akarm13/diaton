@@ -7,6 +7,8 @@ compatibility when TIDDL_MUSIC_PY / MUSIC_PY is explicitly configured and exists
 
 from __future__ import annotations
 
+import base64
+import concurrent.futures
 import importlib.util
 import json
 import math
@@ -17,10 +19,12 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
 
@@ -47,11 +51,25 @@ FORMAT_EXTENSIONS = {
 FORMAT_TIDDL_QUALITY = {
     "flac": "max",
     "flac16": "high",
-    "aiff": "max",
-    "wav": "max",
-    "mp3": "max",
+    # AIFF and WAV output 16-bit/44.1 kHz PCM and MP3 outputs 320 kbps lossy: fetching 16-bit/44.1 kHz
+    # lossless ("high") avoids downloading 150+ MB 24-bit/192 kHz DASH segments just to downsample them.
+    "aiff": "high",
+    "wav": "high",
+    "mp3": "high",
     "m4a": "normal",
 }
+QUALITY_TO_TIDAL_API = {
+    "max": "HI_RES_LOSSLESS",
+    "high": "LOSSLESS",
+    "normal": "HIGH",
+    "low": "LOW",
+}
+PARALLEL_RANGE_CONNECTIONS = 16
+MIN_PARALLEL_RANGE_BYTES = 512 * 1024
+MIN_RANGE_PART_BYTES = 1024 * 1024
+STREAM_CHUNK_BYTES = 256 * 1024
+MAX_STREAM_PART_RETRIES = 3
+COVER_ART_SIZE = 640
 DURATION_DRIFT_THRESHOLD_S = 5.0
 
 TIDAL_TRACK_ID_RE = re.compile(
@@ -619,7 +637,9 @@ class TidalClient:
             return False
         return completed.returncode == 0
 
-    def _get_json(self, path: str, params: dict[str, Any]) -> dict[str, Any]:
+    def _get_json(
+        self, path: str, params: dict[str, Any], *, _retried_auth: bool = False
+    ) -> dict[str, Any]:
         token, country = self.load_auth()
         merged = dict(params)
         merged.setdefault("countryCode", country)
@@ -635,9 +655,23 @@ class TidalClient:
             with urllib.request.urlopen(req, timeout=self.timeout) as resp:
                 return json.loads(resp.read().decode("utf-8"))
         except urllib.error.HTTPError as exc:
+            if exc.code == 401 and not _retried_auth and self._refresh():
+                return self._get_json(path, params, _retried_auth=True)
             raise RuntimeError(f"Tidal API returned HTTP {exc.code}") from exc
         except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
             raise RuntimeError(f"Tidal API request failed: {exc}") from exc
+
+    def get_playback_info(
+        self, tidal_id: str | int, audio_quality: str = "HI_RES_LOSSLESS"
+    ) -> dict[str, Any]:
+        return self._get_json(
+            f"/tracks/{tidal_id}/playbackinfopostpaywall",
+            {
+                "audioquality": audio_quality,
+                "playbackmode": "STREAM",
+                "assetpresentation": "FULL",
+            },
+        )
 
     def search_by_isrc(self, isrc: str) -> list[dict[str, Any]]:
         cleaned = str(isrc).strip().upper()
@@ -1153,6 +1187,712 @@ def _find_downloaded_file(
 
 # One flat file per track, named so an earlier download of the same Tidal ID is recognised.
 TIDDL_OUTPUT_TEMPLATE = "{item.artist} - {item.title} [{item.id}]"
+_ILLEGAL_FILENAME_RE = re.compile(r'[<>:"/\\|?*\x00-\x1f\x7f]')
+_CONTENT_RANGE_TOTAL_RE = re.compile(r"bytes\s+\d+-\d+/(\d+)", re.IGNORECASE)
+
+
+def _sanitize_filename_stem(value: str) -> str:
+    cleaned = _ILLEGAL_FILENAME_RE.sub("_", value)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip(" .")
+    return cleaned or "Track"
+
+
+def format_direct_track_stem(raw_track: dict[str, Any] | None, tidal_id: str | int) -> str:
+    """Build `<Artist> - <Title> [<id>]` matching TIDDL_OUTPUT_TEMPLATE and `[<id>]` lookup."""
+    track = raw_track or {}
+    artist = ""
+    raw_artist = track.get("artist")
+    if isinstance(raw_artist, dict):
+        artist = str(raw_artist.get("name") or "").strip()
+    elif isinstance(raw_artist, str):
+        artist = raw_artist.strip()
+    if not artist and isinstance(track.get("artists"), list):
+        names = [
+            str(a.get("name") if isinstance(a, dict) else a).strip()
+            for a in track["artists"]
+            if a
+        ]
+        artist = ", ".join(n for n in names if n)
+
+    title = str(track.get("title") or "").strip()
+    version = str(track.get("version") or "").strip()
+    if version and version.lower() not in title.lower():
+        title = f"{title} ({version})" if title else version
+
+    head = f"{artist} - {title}".strip(" -") if (artist or title) else f"Track {tidal_id}"
+    return f"{_sanitize_filename_stem(head)} [{tidal_id}]"
+
+
+def parse_stream_manifest(playback_info: dict[str, Any]) -> tuple[list[str], str, str]:
+    """Decode Tidal BTS or MPEG-DASH stream manifest into `(urls, codecs, default_ext)`."""
+    raw_manifest = playback_info.get("manifest")
+    if not raw_manifest or not isinstance(raw_manifest, str):
+        raise RuntimeError("Tidal stream response did not include a manifest")
+    mime = str(playback_info.get("manifestMimeType") or "").strip().lower()
+    audio_quality = str(playback_info.get("audioQuality") or "").strip().upper()
+    decoded = base64.b64decode(raw_manifest).decode("utf-8")
+
+    if mime == "application/vnd.tidal.bts":
+        data = json.loads(decoded)
+        encryption = str(data.get("encryptionType") or "NONE").strip().upper()
+        if encryption not in {"", "NONE"}:
+            raise RuntimeError(f"Encrypted Tidal stream ({encryption}) requires fallback")
+        urls = [str(u) for u in (data.get("urls") or []) if u]
+        codecs = str(data.get("codecs") or "").strip().lower()
+    elif mime == "application/dash+xml":
+        ns = "{urn:mpeg:dash:schema:mpd:2011}"
+        tree = ET.fromstring(decoded)
+        rep = tree.find(f"{ns}Period/{ns}AdaptationSet/{ns}Representation")
+        if rep is None:
+            raise RuntimeError("DASH manifest missing Representation element")
+        codecs = str(rep.get("codecs") or "").strip().lower()
+        rep_id = str(rep.get("id") or "")
+        seg_tpl = rep.find(f"{ns}SegmentTemplate")
+        if seg_tpl is None:
+            raise RuntimeError("DASH manifest missing SegmentTemplate")
+        media_tpl = seg_tpl.get("media")
+        if not media_tpl:
+            raise RuntimeError("DASH SegmentTemplate missing media URL template")
+        timeline = seg_tpl.findall(f"{ns}SegmentTimeline/{ns}S")
+        if not timeline:
+            raise RuntimeError("DASH SegmentTemplate missing SegmentTimeline")
+        total_segments = 0
+        for elem in timeline:
+            total_segments += 1
+            repeat = elem.get("r")
+            if repeat is not None:
+                total_segments += int(repeat)
+        init_tpl = seg_tpl.get("initialization")
+        start_num = int(seg_tpl.get("startNumber") or "1")
+        media_Expanded = media_tpl.replace("$RepresentationID$", rep_id)
+        if init_tpl:
+            urls = [init_tpl.replace("$RepresentationID$", rep_id)] + [
+                media_Expanded.replace("$Number$", str(i))
+                for i in range(start_num, start_num + total_segments)
+            ]
+        else:
+            urls = [
+                media_Expanded.replace("$Number$", str(i))
+                for i in range(0, total_segments + 1)
+            ]
+    else:
+        raise RuntimeError(f"Unsupported Tidal manifest MIME type: {mime!r}")
+
+    if not urls:
+        raise RuntimeError("Tidal stream manifest contained no download URLs")
+
+    if codecs == "flac":
+        ext = ".m4a" if audio_quality == "HI_RES_LOSSLESS" else ".flac"
+    elif codecs.startswith("mp4") or codecs in {"eac3", "ac4", "aac"}:
+        ext = ".m4a"
+    else:
+        raise RuntimeError(f"Unsupported Tidal stream codec: {codecs!r}")
+
+    return (urls, codecs, ext)
+
+
+def _pwrite_all(fd: int, data: bytes, offset: int, lock: threading.Lock) -> None:
+    """Write `data` at exact file `offset` without moving shared state across workers."""
+    pwrite = getattr(os, "pwrite", None)
+    if pwrite is not None:
+        view = memoryview(data)
+        written = 0
+        while written < len(view):
+            n = pwrite(fd, view[written:], offset + written)
+            if n <= 0:
+                raise OSError("short pwrite while saving audio stream")
+            written += n
+        return
+    with lock:
+        os.lseek(fd, offset, os.SEEK_SET)
+        view = memoryview(data)
+        written = 0
+        while written < len(view):
+            n = os.write(fd, view[written:])
+            if n <= 0:
+                raise OSError("short write while saving audio stream")
+            written += n
+
+
+def _cover_art_url(raw_track: dict[str, Any] | None, size: int = COVER_ART_SIZE) -> str | None:
+    album = (raw_track or {}).get("album")
+    cover_uid = album.get("cover") if isinstance(album, dict) else None
+    if not cover_uid or not isinstance(cover_uid, str):
+        return None
+    clean_uid = cover_uid.strip().replace("-", "/")
+    if not clean_uid:
+        return None
+    return f"https://resources.tidal.com/images/{clean_uid}/{size}x{size}.jpg"
+
+
+async def _download_urls_aiohttp(
+    urls: list[str],
+    dest_path: Path,
+    *,
+    cover_url: str | None = None,
+    timeout: int = 300,
+    connections: int = PARALLEL_RANGE_CONNECTIONS,
+) -> bytes | None:
+    """Download a single stream via parallel HTTP Range requests or multi-URL DASH concurrently."""
+    import aiohttp  # type: ignore[import-not-found]
+    import asyncio
+
+    write_lock = threading.Lock()
+    connector = aiohttp.TCPConnector(limit=max(4, connections + 4), ttl_dns_cache=300)
+    client_timeout = aiohttp.ClientTimeout(
+        total=max(30, timeout),
+        connect=15,
+        sock_read=max(30, min(90, timeout)),
+    )
+
+    fd = os.open(str(dest_path), os.O_CREAT | os.O_RDWR | os.O_TRUNC, 0o644)
+    try:
+        async with aiohttp.ClientSession(
+            connector=connector, timeout=client_timeout, trust_env=True
+        ) as session:
+
+            async def fetch_cover() -> bytes | None:
+                if not cover_url:
+                    return None
+                try:
+                    c_timeout = aiohttp.ClientTimeout(total=6)
+                    async with session.get(cover_url, timeout=c_timeout) as c_resp:
+                        if c_resp.status == 200:
+                            data = await c_resp.read()
+                            return data if data else None
+                except Exception:
+                    return None
+                return None
+
+            cover_task = asyncio.create_task(fetch_cover())
+
+            try:
+                if len(urls) == 1:
+                    single_url = urls[0]
+                    total_bytes = 0
+                    probed_full = False
+                    async with session.get(
+                        single_url, headers={"Range": "bytes=0-0"}
+                    ) as probe:
+                        if probe.status == 206:
+                            cr = probe.headers.get("Content-Range") or ""
+                            m = _CONTENT_RANGE_TOTAL_RE.search(cr)
+                            if m:
+                                total_bytes = int(m.group(1))
+                        elif probe.status == 200:
+                            probed_full = True
+                            pos = 0
+                            async for chunk in probe.content.iter_chunked(STREAM_CHUNK_BYTES):
+                                _pwrite_all(fd, chunk, pos, write_lock)
+                                pos += len(chunk)
+                        else:
+                            raise RuntimeError(f"Tidal CDN returned HTTP {probe.status}")
+
+                    if not probed_full:
+                        if total_bytes > MIN_PARALLEL_RANGE_BYTES:
+                            os.ftruncate(fd, total_bytes)
+                            parts = min(
+                                max(1, connections),
+                                max(2, math.ceil(total_bytes / MIN_RANGE_PART_BYTES)),
+                            )
+                            part_size = (total_bytes + parts - 1) // parts
+
+                            async def download_range(idx: int) -> None:
+                                lo = idx * part_size
+                                hi = min(total_bytes - 1, lo + part_size - 1)
+                                if lo > hi:
+                                    return
+                                cur = lo
+                                last_err: Exception | None = None
+                                for attempt in range(1, MAX_STREAM_PART_RETRIES + 1):
+                                    try:
+                                        async with session.get(
+                                            single_url,
+                                            headers={"Range": f"bytes={cur}-{hi}"},
+                                        ) as resp:
+                                            if resp.status != 206:
+                                                raise RuntimeError(
+                                                    f"Expected HTTP 206 for byte range, got {resp.status}"
+                                                )
+                                            async for chunk in resp.content.iter_chunked(
+                                                STREAM_CHUNK_BYTES
+                                            ):
+                                                if not chunk:
+                                                    continue
+                                                end_pos = cur + len(chunk)
+                                                if end_pos > hi + 1:
+                                                    chunk = chunk[: (hi + 1 - cur)]
+                                                _pwrite_all(fd, chunk, cur, write_lock)
+                                                cur += len(chunk)
+                                        if cur == hi + 1:
+                                            return
+                                        last_err = RuntimeError(
+                                            f"Incomplete range {lo}-{hi} (stopped at {cur})"
+                                        )
+                                    except Exception as exc:
+                                        last_err = exc
+                                    if cur == hi + 1:
+                                        return
+                                    if attempt < MAX_STREAM_PART_RETRIES:
+                                        await asyncio.sleep(0.25 * attempt)
+                                raise RuntimeError(
+                                    f"Failed downloading byte range {lo}-{hi}: {last_err}"
+                                )
+
+                            await asyncio.gather(*(download_range(i) for i in range(parts)))
+                            actual_size = os.fstat(fd).st_size
+                            if actual_size != total_bytes:
+                                raise RuntimeError(
+                                    f"Size mismatch after parallel download ({actual_size} != {total_bytes})"
+                                )
+                        else:
+                            async with session.get(single_url) as resp:
+                                if resp.status != 200:
+                                    raise RuntimeError(
+                                        f"Tidal CDN returned HTTP {resp.status}"
+                                    )
+                                pos = 0
+                                async for chunk in resp.content.iter_chunked(
+                                    STREAM_CHUNK_BYTES
+                                ):
+                                    _pwrite_all(fd, chunk, pos, write_lock)
+                                    pos += len(chunk)
+                else:
+                    # Multi-URL MPEG-DASH stream: fetch up to `connections` segments concurrently
+                    # while writing strictly in segment index order with bounded in-flight RAM.
+                    net_sem = asyncio.Semaphore(max(1, connections))
+                    slot_sem = asyncio.Semaphore(max(2, connections * 2))
+                    flush_lock = asyncio.Lock()
+                    ready_segments: dict[int, bytes] = {}
+                    next_index = 0
+                    file_pos = 0
+
+                    async def fetch_segment(idx: int, seg_url: str) -> None:
+                        nonlocal next_index, file_pos
+                        await slot_sem.acquire()
+                        data: bytes | None = None
+                        last_err: Exception | None = None
+                        async with net_sem:
+                            for attempt in range(1, MAX_STREAM_PART_RETRIES + 1):
+                                try:
+                                    async with session.get(seg_url) as resp:
+                                        if resp.status != 200:
+                                            raise RuntimeError(
+                                                f"DASH segment {idx} returned HTTP {resp.status}"
+                                            )
+                                        data = await resp.read()
+                                        break
+                                except Exception as exc:
+                                    last_err = exc
+                                    if attempt < MAX_STREAM_PART_RETRIES:
+                                        await asyncio.sleep(0.25 * attempt)
+                        if data is None:
+                            slot_sem.release()
+                            raise RuntimeError(
+                                f"Failed downloading DASH segment {idx}: {last_err}"
+                            )
+                        async with flush_lock:
+                            ready_segments[idx] = data
+                            while next_index in ready_segments:
+                                seg_bytes = ready_segments.pop(next_index)
+                                _pwrite_all(fd, seg_bytes, file_pos, write_lock)
+                                file_pos += len(seg_bytes)
+                                next_index += 1
+                                slot_sem.release()
+
+                    await asyncio.gather(
+                        *(fetch_segment(i, u) for i, u in enumerate(urls))
+                    )
+            except Exception:
+                cover_task.cancel()
+                raise
+
+            return await cover_task
+    finally:
+        os.close(fd)
+
+
+def _download_urls_stdlib(
+    urls: list[str],
+    dest_path: Path,
+    *,
+    cover_url: str | None = None,
+    timeout: int = 300,
+    connections: int = PARALLEL_RANGE_CONNECTIONS,
+) -> bytes | None:
+    """Stdlib ThreadPoolExecutor parallel Range / DASH fallback when aiohttp is unavailable."""
+    per_req_timeout = max(15, min(60, timeout))
+    write_lock = threading.Lock()
+    fd = os.open(str(dest_path), os.O_CREAT | os.O_RDWR | os.O_TRUNC, 0o644)
+    try:
+        with concurrent.futures.ThreadPoolExecutor(
+            max_workers=max(2, connections + 1)
+        ) as pool:
+            cover_future = None
+            if cover_url:
+                def _get_cover() -> bytes | None:
+                    try:
+                        with urllib.request.urlopen(cover_url, timeout=6) as r:
+                            return r.read() if r.status == 200 else None
+                    except Exception:
+                        return None
+                cover_future = pool.submit(_get_cover)
+
+            if len(urls) == 1:
+                single_url = urls[0]
+                probe_req = urllib.request.Request(
+                    single_url, headers={"Range": "bytes=0-0"}
+                )
+                total_bytes = 0
+                streamed = False
+                with urllib.request.urlopen(probe_req, timeout=per_req_timeout) as probe:
+                    if probe.status == 206:
+                        cr = probe.headers.get("Content-Range") or ""
+                        m = _CONTENT_RANGE_TOTAL_RE.search(cr)
+                        if m:
+                            total_bytes = int(m.group(1))
+                    elif probe.status == 200:
+                        streamed = True
+                        pos = 0
+                        while True:
+                            chunk = probe.read(STREAM_CHUNK_BYTES)
+                            if not chunk:
+                                break
+                            _pwrite_all(fd, chunk, pos, write_lock)
+                            pos += len(chunk)
+
+                if not streamed:
+                    if total_bytes > MIN_PARALLEL_RANGE_BYTES:
+                        os.ftruncate(fd, total_bytes)
+                        parts = min(
+                            max(1, connections),
+                            max(2, math.ceil(total_bytes / MIN_RANGE_PART_BYTES)),
+                        )
+                        part_size = (total_bytes + parts - 1) // parts
+
+                        def _fetch_part(idx: int) -> None:
+                            lo = idx * part_size
+                            hi = min(total_bytes - 1, lo + part_size - 1)
+                            if lo > hi:
+                                return
+                            cur = lo
+                            last_err: Exception | None = None
+                            for attempt in range(1, MAX_STREAM_PART_RETRIES + 1):
+                                try:
+                                    req = urllib.request.Request(
+                                        single_url,
+                                        headers={"Range": f"bytes={cur}-{hi}"},
+                                    )
+                                    with urllib.request.urlopen(
+                                        req, timeout=per_req_timeout
+                                    ) as resp:
+                                        if resp.status != 206:
+                                            raise RuntimeError(
+                                                f"Expected HTTP 206, got {resp.status}"
+                                            )
+                                        while True:
+                                            chunk = resp.read(STREAM_CHUNK_BYTES)
+                                            if not chunk:
+                                                break
+                                            if cur + len(chunk) > hi + 1:
+                                                chunk = chunk[: (hi + 1 - cur)]
+                                            _pwrite_all(fd, chunk, cur, write_lock)
+                                            cur += len(chunk)
+                                    if cur == hi + 1:
+                                        return
+                                except Exception as exc:
+                                    last_err = exc
+                                if attempt < MAX_STREAM_PART_RETRIES:
+                                    time.sleep(0.25 * attempt)
+                            raise RuntimeError(
+                                f"Failed downloading byte range {lo}-{hi}: {last_err}"
+                            )
+
+                        futures = [pool.submit(_fetch_part, i) for i in range(parts)]
+                        for fut in futures:
+                            fut.result()
+                    else:
+                        with urllib.request.urlopen(
+                            single_url, timeout=per_req_timeout
+                        ) as resp:
+                            pos = 0
+                            while True:
+                                chunk = resp.read(STREAM_CHUNK_BYTES)
+                                if not chunk:
+                                    break
+                                _pwrite_all(fd, chunk, pos, write_lock)
+                                pos += len(chunk)
+            else:
+                def _fetch_seg(seg_url: str) -> bytes:
+                    last_err: Exception | None = None
+                    for attempt in range(1, MAX_STREAM_PART_RETRIES + 1):
+                        try:
+                            with urllib.request.urlopen(
+                                seg_url, timeout=per_req_timeout
+                            ) as resp:
+                                return resp.read()
+                        except Exception as exc:
+                            last_err = exc
+                            if attempt < MAX_STREAM_PART_RETRIES:
+                                time.sleep(0.25 * attempt)
+                    raise RuntimeError(f"Failed DASH segment download: {last_err}")
+
+                pos = 0
+                for seg_bytes in pool.map(_fetch_seg, urls):
+                    _pwrite_all(fd, seg_bytes, pos, write_lock)
+                    pos += len(seg_bytes)
+
+            return cover_future.result() if cover_future is not None else None
+    finally:
+        os.close(fd)
+
+
+def _write_catalog_metadata(
+    file_path: Path, raw_track: dict[str, Any] | None, cover_data: bytes | None
+) -> None:
+    """Write standard Tidal catalog tags and cover art onto a freshly fetched FLAC or M4A."""
+    if not raw_track:
+        return
+    title = str(raw_track.get("title") or "").strip()
+    version = str(raw_track.get("version") or "").strip()
+    if version and version.lower() not in title.lower():
+        title = f"{title} ({version})" if title else version
+
+    artists: list[str] = []
+    if isinstance(raw_track.get("artists"), list):
+        artists = [
+            str(a.get("name") if isinstance(a, dict) else a).strip()
+            for a in raw_track["artists"]
+            if a
+        ]
+        artists = [a for a in artists if a]
+    if not artists:
+        raw_artist = raw_track.get("artist")
+        name = (
+            str(raw_artist.get("name") or "").strip()
+            if isinstance(raw_artist, dict)
+            else str(raw_artist or "").strip()
+        )
+        if name:
+            artists = [name]
+
+    album_obj = raw_track.get("album") if isinstance(raw_track.get("album"), dict) else {}
+    album_title = str(album_obj.get("title") or "").strip()
+    release_date = str(
+        album_obj.get("releaseDate") or raw_track.get("streamStartDate") or ""
+    ).strip()
+    if "T" in release_date:
+        release_date = release_date.split("T", 1)[0]
+    year = release_date[:4] if len(release_date) >= 4 and release_date[:4].isdigit() else ""
+    track_num = str(raw_track.get("trackNumber") or "").strip()
+    disc_num = str(raw_track.get("volumeNumber") or "").strip()
+    isrc = str(raw_track.get("isrc") or "").strip().upper()
+    copyright_str = str(raw_track.get("copyright") or "").strip()
+    bpm_raw = raw_track.get("bpm")
+    bpm_str = str(int(round(float(bpm_raw)))) if isinstance(bpm_raw, (int, float)) and bpm_raw > 0 else ""
+
+    suffix = file_path.suffix.lower()
+    try:
+        if suffix == ".flac":
+            from mutagen.flac import FLAC, Picture
+
+            audio = FLAC(str(file_path))
+            if cover_data:
+                pic = Picture()
+                pic.data = cover_data
+                pic.mime = "image/jpeg"
+                pic.type = 3
+                audio.clear_pictures()
+                audio.add_picture(pic)
+            if title:
+                audio["TITLE"] = [title]
+            if artists:
+                audio["ARTIST"] = artists
+                audio["ALBUMARTIST"] = [artists[0]]
+            if album_title:
+                audio["ALBUM"] = [album_title]
+            if track_num:
+                audio["TRACKNUMBER"] = [track_num]
+            if disc_num:
+                audio["DISCNUMBER"] = [disc_num]
+            if release_date:
+                audio["DATE"] = [release_date]
+            if year:
+                audio["YEAR"] = [year]
+            if copyright_str:
+                audio["COPYRIGHT"] = [copyright_str]
+            if isrc:
+                audio["ISRC"] = [isrc]
+            if bpm_str:
+                audio["BPM"] = [bpm_str]
+            audio.save()
+        elif suffix == ".m4a":
+            from mutagen.mp4 import MP4, MP4Cover, MP4FreeForm
+
+            audio = MP4(str(file_path))
+            if audio.tags is None:
+                audio.add_tags()
+            if cover_data:
+                audio.tags["covr"] = [
+                    MP4Cover(cover_data, imageformat=MP4Cover.FORMAT_JPEG)
+                ]
+            if title:
+                audio.tags["\xa9nam"] = [title]
+            if artists:
+                audio.tags["\xa9ART"] = ["; ".join(artists)]
+                audio.tags["aART"] = [artists[0]]
+            if album_title:
+                audio.tags["\xa9alb"] = [album_title]
+            if release_date:
+                audio.tags["\xa9day"] = [release_date]
+            if copyright_str:
+                audio.tags["cprt"] = [copyright_str]
+            if track_num.isdigit():
+                audio.tags["trkn"] = [(int(track_num), 0)]
+            if disc_num.isdigit():
+                audio.tags["disk"] = [(int(disc_num), 0)]
+            if isrc:
+                audio.tags["----:com.apple.iTunes:ISRC"] = [
+                    MP4FreeForm(isrc.encode("utf-8"))
+                ]
+            if bpm_str.isdigit():
+                audio.tags["tmpo"] = [int(bpm_str)]
+            audio.save()
+    except Exception:
+        # Non-fatal: DJ tags and audio integrity checks still run in _postprocess_result.
+        pass
+
+
+def _remux_mp4_to_flac(source_mp4: Path, dest_flac: Path, *, timeout: int = 120) -> Path:
+    """Extract lossless FLAC stream from a Hi-Res DASH fMP4 container via ffmpeg -c:a copy."""
+    ffmpeg = find_ffmpeg()
+    if not ffmpeg:
+        # Without ffmpeg, keep as .m4a container rather than failing the download.
+        fallback = dest_flac.with_suffix(".m4a")
+        os.replace(source_mp4, fallback)
+        return fallback
+
+    probed = probe_audio(source_mp4, timeout=min(30, timeout))
+    codec = str(probed.get("codec") or "").upper()
+    if codec and codec != "FLAC":
+        fallback = dest_flac.with_suffix(".m4a")
+        os.replace(source_mp4, fallback)
+        return fallback
+
+    fd, tmp_name = tempfile.mkstemp(
+        prefix=".crate-remux-", suffix=".flac", dir=str(dest_flac.parent)
+    )
+    os.close(fd)
+    tmp_flac = Path(tmp_name)
+    try:
+        completed = run_subprocess(
+            [ffmpeg, "-y", "-i", str(source_mp4), "-vn", "-c:a", "copy", str(tmp_flac)],
+            timeout=min(120, max(30, timeout)),
+        )
+        if completed.returncode != 0 or not tmp_flac.is_file() or tmp_flac.stat().st_size == 0:
+            detail = (completed.stderr or "").strip().splitlines()
+            msg = detail[-1] if detail else f"ffmpeg exited {completed.returncode}"
+            raise RuntimeError(f"FLAC container extraction failed: {msg}")
+        os.replace(tmp_flac, dest_flac)
+        source_mp4.unlink(missing_ok=True)
+        return dest_flac
+    except Exception:
+        tmp_flac.unlink(missing_ok=True)
+        raise
+
+
+def download_stream_direct(
+    tidal_id: str | int,
+    *,
+    download_root: Path,
+    timeout: int = 300,
+    output_format: str = "flac",
+    tidal_client: TidalClient | None = None,
+    raw_track: dict[str, Any] | None = None,
+    connections: int = PARALLEL_RANGE_CONNECTIONS,
+) -> Path:
+    """Download a Tidal track directly using parallel HTTP Range / concurrent DASH requests."""
+    import asyncio
+
+    root = Path(download_root).resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    client = tidal_client or TidalClient()
+
+    track_quality = FORMAT_TIDDL_QUALITY.get(output_format, "max")
+    api_quality = QUALITY_TO_TIDAL_API.get(track_quality, "HI_RES_LOSSLESS")
+
+    # Fetch playback manifest and (only when missing) catalog metadata concurrently.
+    if raw_track is None:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            fut_stream = pool.submit(client.get_playback_info, tidal_id, api_quality)
+            fut_track = pool.submit(client.get_track, tidal_id)
+            playback_info = fut_stream.result()
+            try:
+                raw_track = fut_track.result()
+            except Exception:
+                raw_track = {"id": tidal_id}
+    else:
+        playback_info = client.get_playback_info(tidal_id, api_quality)
+
+    urls, _codecs, default_ext = parse_stream_manifest(playback_info)
+    stem = format_direct_track_stem(raw_track, tidal_id)
+    cover_url = _cover_art_url(raw_track)
+
+    fd, tmp_name = tempfile.mkstemp(prefix=".crate-dl-", suffix=".part", dir=str(root))
+    os.close(fd)
+    tmp_path = Path(tmp_name)
+    try:
+        try:
+            import aiohttp as _aiohttp  # noqa: F401
+            has_aiohttp = True
+        except ImportError:
+            has_aiohttp = False
+
+        if has_aiohttp:
+            cover_bytes = asyncio.run(
+                _download_urls_aiohttp(
+                    urls,
+                    tmp_path,
+                    cover_url=cover_url,
+                    timeout=timeout,
+                    connections=connections,
+                )
+            )
+        else:
+            cover_bytes = _download_urls_stdlib(
+                urls,
+                tmp_path,
+                cover_url=cover_url,
+                timeout=timeout,
+                connections=connections,
+            )
+
+        if not tmp_path.is_file() or tmp_path.stat().st_size == 0:
+            raise RuntimeError("Downloaded audio stream was empty")
+
+        with tmp_path.open("rb") as fh:
+            magic = fh.read(12)
+
+        if magic[:4] == b"fLaC":
+            final_path = root / f"{stem}.flac"
+            os.replace(tmp_path, final_path)
+        elif magic[4:8] == b"ftyp" or default_ext == ".m4a":
+            if output_format in {"flac", "flac16"}:
+                final_path = _remux_mp4_to_flac(
+                    tmp_path, root / f"{stem}.flac", timeout=timeout
+                )
+            else:
+                final_path = root / f"{stem}.m4a"
+                os.replace(tmp_path, final_path)
+        else:
+            final_path = root / f"{stem}{default_ext}"
+            os.replace(tmp_path, final_path)
+
+        _write_catalog_metadata(final_path, raw_track, cover_bytes)
+        return final_path
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
 
 
 def tiddl_download_command(
@@ -1181,24 +1921,63 @@ def download_with_tiddl(
     download_root: Path,
     timeout: int = 300,
     output_format: str = "flac",
+    tidal_client: TidalClient | None = None,
+    raw_track: dict[str, Any] | None = None,
 ) -> tuple[Path, bool]:
-    """Download a Tidal track via tiddl into download_root."""
+    """Download a Tidal track into download_root (16-way parallel direct stream, tiddl CLI fallback)."""
     root = Path(download_root).resolve()
     root.mkdir(parents=True, exist_ok=True)
     before = _snapshot_audio_files(root)
 
-    # An existing file already in the requested format (AIFF/WAV/MP3/M4A) is reused directly so
-    # tiddl does not re-download a temporary FLAC or overwrite tags edited since.
-    if output_format in TRANSCODE_FORMATS or output_format == "m4a":
-        existing = _existing_file_for_id(before, tidal_id, output_format)
-        target_exts = (
-            AIFF_EXTENSIONS if output_format == "aiff" else {FORMAT_EXTENSIONS[output_format]}
-        )
-        if existing is not None and existing.suffix.lower() in target_exts:
+    # Reuse an existing file in the requested format (or an existing lossless FLAC source for
+    # AIFF/WAV/MP3 transcoding) without hitting the network or overwriting user-edited tags.
+    existing = _existing_file_for_id(before, tidal_id, output_format)
+    if existing is not None:
+        if output_format in TRANSCODE_FORMATS:
+            target_exts = (
+                AIFF_EXTENSIONS
+                if output_format == "aiff"
+                else {FORMAT_EXTENSIONS[output_format]}
+            )
+            if existing.suffix.lower() in (target_exts | {".flac"}):
+                return (existing, True)
+        elif output_format == "m4a":
+            if existing.suffix.lower() == ".m4a":
+                return (existing, True)
+        elif existing.suffix.lower() == ".flac":
             return (existing, True)
+
+    # Primary path: direct in-process 16-connection parallel HTTP Range / concurrent DASH fetcher.
+    # Bypasses Tidal's ~0.4 MB/s per-socket playback pacing and avoids spawning a tiddl subprocess.
+    can_direct = tidal_client is not None and hasattr(tidal_client, "get_playback_info")
+    if not can_direct and tidal_client is None:
+        default_client = TidalClient()
+        if default_client.auth_path.is_file():
+            tidal_client = default_client
+            can_direct = True
+
+    direct_error: Exception | None = None
+    if can_direct and tidal_client is not None:
+        try:
+            direct_path = download_stream_direct(
+                tidal_id,
+                download_root=root,
+                timeout=timeout,
+                output_format=output_format,
+                tidal_client=tidal_client,
+                raw_track=raw_track,
+            )
+            return (direct_path, False)
+        except Exception as exc:
+            direct_error = exc
+            sys.stderr.write(
+                f"diaton-helper: direct parallel stream failed for {tidal_id} ({exc}); falling back to tiddl CLI\n"
+            )
 
     tiddl_bin = find_tiddl()
     if not tiddl_bin:
+        if direct_error is not None:
+            raise RuntimeError(f"Direct stream download failed: {direct_error}") from direct_error
         raise RuntimeError("tiddl binary was not found on PATH; install tiddl or set TIDDL_MUSIC_PY")
 
     tidal_url = f"https://tidal.com/track/{tidal_id}"
@@ -1355,12 +2134,14 @@ def process_download(
     client = tidal_client or TidalClient()
     tidal_match = TIDAL_TRACK_ID_RE.match(url)
     chosen: dict[str, Any] | None = None
+    chosen_raw: dict[str, Any] | None = None
     match_method = "direct"
 
     if tidal_match:
         tidal_id = tidal_match.group(1)
         try:
-            chosen = format_candidate(client.get_track(tidal_id))
+            chosen_raw = client.get_track(tidal_id)
+            chosen = format_candidate(chosen_raw)
         except RuntimeError:
             chosen = {
                 "id": int(tidal_id),
@@ -1407,12 +2188,20 @@ def process_download(
                     else None,
                 },
             }
+        chosen_raw = next(
+            (item for item in raw_items if item.get("id") == chosen.get("id")), None
+        )
     else:
         return {"status": "error", "error": "unsupported track URL"}
 
     try:
         downloaded_path, existed = download_with_tiddl(
-            chosen["id"], download_root=download_root, timeout=timeout, output_format=fmt
+            chosen["id"],
+            download_root=download_root,
+            timeout=timeout,
+            output_format=fmt,
+            tidal_client=client,
+            raw_track=chosen_raw,
         )
     except subprocess.TimeoutExpired:
         return {"status": "error", "error": f"download timed out after {timeout}s"}
