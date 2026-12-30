@@ -249,8 +249,6 @@ class _SafeCoverRedirectHandler(urllib.request.HTTPRedirectHandler):
 
 
 def fetch_cover_image(url: str) -> Any | None:
-    from PIL import Image  # type: ignore[import-not-found]
-
     u = str(url or "").strip()
     if u.startswith("spotify:image:"):
         h = u[len("spotify:image:") :].strip()
@@ -263,6 +261,8 @@ def fetch_cover_image(url: str) -> Any | None:
     if not _host_resolves_to_public_ips(host):
         return None
     try:
+        from PIL import Image  # type: ignore[import-not-found]
+
         opener = urllib.request.build_opener(_SafeCoverRedirectHandler)
         req = urllib.request.Request(u, headers={"User-Agent": "Diaton/2.1"})
         with opener.open(req, timeout=5) as resp:
