@@ -68,7 +68,6 @@ import {
 } from './plannerSession.ts';
 import { attachRowDrag, dropIndex } from './rowDrag.ts';
 import {
-  buildExportButtons,
   buildTrackMetaMap,
   cancelTransitionPreview,
   exportLinkNote,
@@ -76,7 +75,6 @@ import {
   hydrateCandidate,
   notify,
   nudgePreview,
-  previewButton,
   previewTrack,
   previewTransition,
   queueTracks,
@@ -96,13 +94,11 @@ export {
   HARMONIC_STYLE_OPTIONS,
   MOOD_DIRECTION_OPTIONS,
   SET_LENGTH_OPTIONS,
-  buildExportButtons,
   buildTrackMetaMap,
   createPlannerSession,
   dropIndex,
   exportLinkNote,
   hydrateCandidate,
-  previewButton,
   previewTrack,
   queueTracks,
   readDomTrackDetails,
@@ -853,7 +849,7 @@ function SetPlannerApp({
 
   useEffect(() => {
     const nodes = rowRefs.current.slice(0, visible.length).filter(Boolean) as HTMLDivElement[];
-    if (nodes.length < 2) return;
+    if (nodes.length < 2) return undefined;
     const cleanups: Array<() => void> = [];
     for (let idx = 0; idx < nodes.length; idx += 1) {
       const track = visible[idx];

@@ -13,6 +13,7 @@ export const ESCAPE_PRIORITY = {
   POPOVER: 30,
   DRAWER_INNER: 25,
   DRAWER: 20,
+  FILTER: 10,
 } as const;
 
 interface EscapeEntry {

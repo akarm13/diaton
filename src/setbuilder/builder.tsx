@@ -200,7 +200,7 @@ function BuilderArcGraph({
 
   useEffect(() => {
     const host = hostRef.current;
-    if (!host) return;
+    if (!host) return undefined;
     host.textContent = '';
     if (trail.length < 2) return;
     const seams = trail.slice(1).map((t, idx) => assessTransition(trail[idx], t));
@@ -237,7 +237,7 @@ function SourceDropdownHost({
 
   useEffect(() => {
     const host = hostRef.current;
-    if (!host) return;
+    if (!host) return undefined;
     host.textContent = '';
     const trigger = createDropdown({
       id: 'crate-source-select',
@@ -848,6 +848,7 @@ function SetBuilderApp({
         title: details?.title || 'Now Playing',
         artist: details?.artist || '',
         album: details?.album || '',
+        cover: details?.cover || '',
         duration_ms: details?.duration_ms ?? null,
       });
     }
@@ -866,7 +867,7 @@ function SetBuilderApp({
   };
 
   useEffect(() => {
-    if (!followNowPlaying) return;
+    if (!followNowPlaying) return undefined;
     const liveUri = (globalThis as any).Spicetify?.Player?.data?.item?.uri;
     if (liveUri) void syncNowPlayingUri(liveUri);
 
@@ -1083,7 +1084,7 @@ function SetBuilderApp({
   const trailUrisSig = trail.map((t) => t.uri).join('|');
   useEffect(() => {
     const nodes = trailRowRefs.current.slice(0, trail.length).filter(Boolean) as HTMLDivElement[];
-    if (nodes.length < 2) return;
+    if (nodes.length < 2) return undefined;
     const cleanups = nodes.map((rowNode, idx) =>
       attachRowDrag(rowNode, idx, nodes, {
         scrollHost: drawer.bodyEl,
@@ -1103,7 +1104,7 @@ function SetBuilderApp({
   // Seamless scroll-to-load on `.crate-builder__sentinel`.
   useEffect(() => {
     const sentinel = sentinelRef.current;
-    if (!sentinel || remainingMore <= 0) return;
+    if (!sentinel || remainingMore <= 0) return undefined;
 
     const loadNext = () => {
       if (drawer.signal.aborted || session.moreCount(filterQuery) <= 0) return;
@@ -1222,7 +1223,7 @@ function SetBuilderApp({
   const showFilterInput = totalUnpicked > 6 || filterQuery.trim().length > 0;
   useEffect(() => {
     const input = filterInputRef.current;
-    if (!input) return;
+    if (!input) return undefined;
     const onNativeInput = () => {
       setFilterQuery(input.value);
     };
@@ -1286,6 +1287,7 @@ function SetBuilderApp({
                         title: details?.title || id || uri,
                         artist: details?.artist || '',
                         album: details?.album || '',
+                        cover: details?.cover || '',
                         duration_ms: details?.duration_ms ?? null,
                       });
                       if (hydrated?.uri) byUri.set(hydrated.uri, hydrated);
@@ -1831,7 +1833,9 @@ function SetBuilderApp({
                     if (stage1.length === 0) return;
                     setSmartRanking(true);
                     try {
-                      const scores = await rerankTransitions(current, stage1);
+                      const scores = await rerankTransitions(current, stage1, {
+                        signal: drawer.signal,
+                      });
                       if (!drawer.signal.aborted) {
                         setSmartScoresByAnchor((prev) => ({
                           ...prev,

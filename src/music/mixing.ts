@@ -84,6 +84,7 @@ export function mixableSet(code) {
   if (!normalized) return [];
 
   const neighbours = compatibleKeys(normalized);
+  if (!neighbours) return [];
   return [normalized, ...neighbours.adjacent, neighbours.relative, neighbours.energy];
 }
 
@@ -364,7 +365,7 @@ export function assessTransition(from, to) {
   let level;
   // What to look at: the key, the tempo, or the meter. Set on every clash, and on a transition
   // that is only held back by its meter.
-  let reason = null;
+  let reason: 'key' | 'tempo' | 'meter' | null = null;
   const meterMismatch = hasTimeSignatureMismatch(from, to);
   if (!fromCode || !toCode) {
     level = 'unknown';

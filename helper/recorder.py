@@ -14,6 +14,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import queue as queue_mod
 import re
 import shutil
 import subprocess
@@ -243,6 +244,7 @@ class _WasapiLoopbackCapture:
         self._stop = threading.Event()
         self._ready = threading.Event()
         self._lock = threading.Lock()
+        self._audio_queue: queue_mod.SimpleQueue[tuple[float, bytes, int]] = queue_mod.SimpleQueue()
         self._sync_t0: float | None = None
         self._frames_written = 0
         self._rate = 48000
@@ -295,7 +297,7 @@ class _WasapiLoopbackCapture:
             wf.setsampwidth(sample_width)
             wf.setframerate(rate)
 
-            def _write_silence_locked(frames: int) -> None:
+            def _write_silence(frames: int) -> None:
                 if wf is None or frames <= 0:
                     return
                 max_chunk = rate
@@ -306,21 +308,24 @@ class _WasapiLoopbackCapture:
                     self._frames_written += n
                     remaining -= n
 
-            def _cb(in_data: bytes, frame_count: int, time_info: Any, status: int) -> tuple[None, int]:
-                now = time.monotonic()
+            def _drain_chunk(ts: float, in_data: bytes, frame_count: int) -> None:
                 with self._lock:
                     t0 = self._sync_t0
-                    if t0 is None or wf is None:
-                        return (None, pyaudio.paContinue if not self._stop.is_set() else pyaudio.paComplete)
-                    gap = _compute_silence_gap_frames(
-                        now, t0, self._frames_written, frame_count, rate, min_gap_s=0.020
-                    )
-                    if gap > 0:
-                        _write_silence_locked(gap)
-                    if in_data:
-                        wf.writeframes(in_data)
-                        self._frames_written += frame_count
-                        self.has_audio = True
+                if t0 is None or wf is None or ts < t0:
+                    return
+                gap = _compute_silence_gap_frames(
+                    ts, t0, self._frames_written, frame_count, rate, min_gap_s=0.020
+                )
+                if gap > 0:
+                    _write_silence(gap)
+                if in_data:
+                    wf.writeframes(in_data)
+                    self._frames_written += frame_count
+                    self.has_audio = True
+
+            def _cb(in_data: bytes, frame_count: int, time_info: Any, status: int) -> tuple[None, int]:
+                # Keep the PortAudio callback lock-free and free of disk I/O to avoid underruns.
+                self._audio_queue.put((time.monotonic(), in_data, frame_count))
                 return (None, pyaudio.paContinue if not self._stop.is_set() else pyaudio.paComplete)
 
             stream = p.open(
@@ -335,22 +340,46 @@ class _WasapiLoopbackCapture:
             stream.start_stream()
             self._ready.set()
             while not self._stop.is_set():
-                time.sleep(0.05)
+                try:
+                    ts, in_data, frame_count = self._audio_queue.get(timeout=0.05)
+                    _drain_chunk(ts, in_data, frame_count)
+                    while True:
+                        try:
+                            ts, in_data, frame_count = self._audio_queue.get_nowait()
+                        except queue_mod.Empty:
+                            break
+                        _drain_chunk(ts, in_data, frame_count)
+                except queue_mod.Empty:
+                    pass
                 with self._lock:
                     t0 = self._sync_t0
-                    if t0 is not None and wf is not None:
-                        now = time.monotonic()
-                        lag = int(round((now - t0) * rate)) - self._frames_written
-                        if lag > int(0.25 * rate):
-                            target = int(round((now - 0.05 - t0) * rate))
-                            _write_silence_locked(target - self._frames_written)
-            with self._lock:
-                t0 = self._sync_t0
                 if t0 is not None and wf is not None:
                     now = time.monotonic()
-                    target = int(round((now - t0) * rate))
-                    if target > self._frames_written:
-                        _write_silence_locked(target - self._frames_written)
+                    lag = int(round((now - t0) * rate)) - self._frames_written
+                    if lag > int(0.25 * rate):
+                        target = int(round((now - 0.05 - t0) * rate))
+                        _write_silence(target - self._frames_written)
+
+            # Stop PortAudio before draining remaining queued buffers so no new callbacks arrive.
+            try:
+                stream.stop_stream()
+                stream.close()
+                stream = None
+            except Exception:
+                pass
+            while True:
+                try:
+                    ts, in_data, frame_count = self._audio_queue.get_nowait()
+                except queue_mod.Empty:
+                    break
+                _drain_chunk(ts, in_data, frame_count)
+            with self._lock:
+                t0 = self._sync_t0
+            if t0 is not None and wf is not None:
+                now = time.monotonic()
+                target = int(round((now - t0) * rate))
+                if target > self._frames_written:
+                    _write_silence(target - self._frames_written)
         except Exception as exc:
             self.error = str(exc)
             self._ready.set()
@@ -586,9 +615,33 @@ class TransitionRecorder:
         self._error: str | None = None
 
     def status(self) -> dict[str, Any]:
+        dead_audio: _WasapiLoopbackCapture | None = None
+        dead_work_dir: Path | None = None
         with self._lock:
+            if self._state == "recording" and self._proc is not None:
+                rc = self._proc.poll()
+                if rc is not None:
+                    tail = ""
+                    if self._stderr_log and self._stderr_log.is_file():
+                        try:
+                            tail = self._stderr_log.read_text(encoding="utf-8", errors="replace").strip()[-300:]
+                        except OSError:
+                            tail = ""
+                    dead_audio = self._audio
+                    dead_work_dir = self._work_dir
+                    self._proc = None
+                    self._audio = None
+                    self._work_dir = None
+                    self._raw_video = None
+                    self._raw_audio = None
+                    self._stderr_log = None
+                    self._state = "idle"
+                    self._error = (
+                        f"ffmpeg exited unexpectedly (code {rc})"
+                        + (f": {tail}" if tail else "")
+                    )
             elapsed = round(time.monotonic() - self._started_at, 1) if self._state == "recording" else 0.0
-            return {
+            payload = {
                 "available": recorder_available(),
                 "story_available": pillow_available(),
                 "state": self._state,
@@ -598,6 +651,11 @@ class TransitionRecorder:
                 "last_sidecar": self._last_sidecar,
                 "error": self._error,
             }
+        if dead_audio is not None:
+            dead_audio.stop()
+        if dead_work_dir is not None:
+            shutil.rmtree(dead_work_dir, ignore_errors=True)
+        return payload
 
     def start(self, payload: dict[str, Any]) -> dict[str, Any]:
         ffmpeg = matcher.find_ffmpeg()
@@ -825,7 +883,12 @@ _rec_lock = threading.Lock()
 
 def get_recorder(download_root: Path | None = None) -> TransitionRecorder:
     global _default_recorder
+    resolved = Path(download_root).expanduser().resolve() if download_root is not None else None
     with _rec_lock:
         if _default_recorder is None:
-            _default_recorder = TransitionRecorder(download_root=download_root)
+            _default_recorder = TransitionRecorder(download_root=resolved)
+        elif resolved is not None:
+            with _default_recorder._lock:
+                if _default_recorder._state == "idle":
+                    _default_recorder._download_root = resolved
         return _default_recorder

@@ -1,17 +1,15 @@
-import { CONFIG, isBridgeConfigured, saveConfig } from '../config.ts';
+import { CONFIG } from '../config.ts';
 import { trackDb } from '../data/trackCache.ts';
 import { tempoReadings } from '../music/theory.ts';
 import {
   downloadedFilesByTrack,
+  downloadedTrackData,
   matchRekordboxTracks,
-  syncRekordboxXml,
 } from '../spotify/bridge.ts';
 import { extractCoverUrl } from '../spotify/contextTracks.ts';
 import { parseTrackId } from '../spotify/uri.ts';
 import { getRowTrackMeta } from '../tracklist/rows.ts';
-import { ICON_PLAY } from '../ui/icons.ts';
 import { el } from '../utils/dom.ts';
-import { countLinked, exportCSV, exportM3U8, exportRekordboxXML } from './export.ts';
 import { toCandidate } from './sequencer.ts';
 
 /**
@@ -264,27 +262,6 @@ function playUriWithSeek(
   return started;
 }
 
-export function previewButton(
-  uri,
-  { durationMs = null, title = '' }: { durationMs?: number | null; title?: string } = {},
-) {
-  const button = el('button', 'crate-btn crate-btn--ghost crate-btn--icon');
-  button.type = 'button';
-  button.dataset.crateFocus = `preview:${uri}`;
-  button.innerHTML = ICON_PLAY;
-  const dropOn = Boolean(CONFIG.previewAtDrop);
-  button.title = dropOn
-    ? 'Preview from drop (Shift+click for 0:00)'
-    : 'Preview (Shift+click for drop)';
-  button.setAttribute('aria-label', title ? `Preview ${title}` : 'Preview');
-  button.addEventListener('click', (event) => {
-    event.stopPropagation();
-    const useDrop = event.shiftKey ? !CONFIG.previewAtDrop : Boolean(CONFIG.previewAtDrop);
-    previewTrack(uri, { atDrop: useDrop, durationMs });
-  });
-  return button;
-}
-
 export function previewTrack(
   uri,
   {
@@ -422,45 +399,6 @@ export function nudgePreview(deltaMs: number): boolean {
     }
   } catch {}
   return false;
-}
-
-/** Compact audition transport bar (`Drop` mode toggle + `−15s` / `+30s` scrub buttons). */
-export function buildAuditionBar(onToggleDrop?: () => void) {
-  const bar = el('div', 'crate-audition');
-
-  const dropPill = el('button', 'crate-btn crate-btn--small crate-btn--toggle', 'Preview @ drop');
-  dropPill.type = 'button';
-  dropPill.dataset.crateFocus = 'audition:drop';
-  dropPill.setAttribute('aria-pressed', String(Boolean(CONFIG.previewAtDrop)));
-  dropPill.title = 'Skip ~35% into tracks when previewing to hear harmonic content right away';
-  dropPill.addEventListener('click', () => {
-    CONFIG.previewAtDrop = !CONFIG.previewAtDrop;
-    saveConfig();
-    document.dispatchEvent(new CustomEvent('crate-config-changed'));
-    dropPill.setAttribute('aria-pressed', String(CONFIG.previewAtDrop));
-    onToggleDrop?.();
-  });
-
-  const backBtn = el('button', 'crate-btn crate-btn--ghost crate-btn--small', '−15s');
-  backBtn.type = 'button';
-  backBtn.dataset.crateFocus = 'audition:back15';
-  backBtn.title = 'Rewind 15 seconds';
-  backBtn.setAttribute('aria-label', 'Rewind 15 seconds');
-  backBtn.addEventListener('click', () => {
-    nudgePreview(-15_000);
-  });
-
-  const fwdBtn = el('button', 'crate-btn crate-btn--ghost crate-btn--small', '+30s');
-  fwdBtn.type = 'button';
-  fwdBtn.dataset.crateFocus = 'audition:fwd30';
-  fwdBtn.title = 'Jump forward 30 seconds';
-  fwdBtn.setAttribute('aria-label', 'Jump forward 30 seconds');
-  fwdBtn.addEventListener('click', () => {
-    nudgePreview(30_000);
-  });
-
-  bar.append(dropPill, backBtn, fwdBtn);
-  return bar;
 }
 
 /** Append one or more track URIs to Spotify's playback queue without interrupting playback. */
@@ -675,130 +613,74 @@ export function exportLinkNote(format, linked, total) {
   return `Linked ${linked} of ${total} tracks to your downloaded files; ${rest}.`;
 }
 
+function extractHashtags(raw: string): string[] {
+  const tags: string[] = [];
+  for (const m of String(raw || '').matchAll(/#[A-Za-z0-9_-]+/g)) {
+    if (!tags.includes(m[0])) tags.push(m[0]);
+  }
+  return tags;
+}
+
 /** Merge downloaded local files with read-only Rekordbox 6/7 `master.db` library paths. */
-export async function resolveExportLocations(order) {
-  const locations = await downloadedFilesByTrack();
-  try {
-    const rbMatches = await matchRekordboxTracks(order);
-    for (const [key, rec] of Object.entries(rbMatches || {})) {
-      if (rec && typeof rec === 'object' && (rec as any).path && !locations.has(key)) {
-        locations.set(key, (rec as any).path);
-      }
+export async function resolveExportLocations(order, { signal }: { signal?: AbortSignal } = {}) {
+  const [locations, rbMatches] = await Promise.all([
+    downloadedFilesByTrack({ signal }),
+    matchRekordboxTracks(order, { signal }).catch(() => ({})),
+  ]);
+  for (const [key, rec] of Object.entries(rbMatches || {})) {
+    if (rec && typeof rec === 'object' && (rec as any).path && !locations.has(key)) {
+      locations.set(key, String((rec as any).path));
     }
-  } catch {
-    // Optional helper lookup; export still proceeds with downloaded files only.
   }
   return locations;
 }
 
-/** M3U8, Rekordbox XML, CSV and Copy text, shared by Set Builder and Set Planner. */
-export function buildExportButtons(getOrder, playlistName) {
-  const actions = el('div', 'crate-drawer__actions');
-  const resolveName = () => (typeof playlistName === 'function' ? playlistName() : playlistName);
+/**
+ * Merge local file paths, cached Gemini DJ profiles, and Rekordbox 6/7 `master.db` metadata
+ * (`genre`, `rating`, `#MyTag` comments) for M3U8 and Rekordbox XML export.
+ */
+export async function resolveExportData(order, { signal }: { signal?: AbortSignal } = {}) {
+  const [{ files, profiles }, rbMatches] = await Promise.all([
+    downloadedTrackData({ signal, includeProfiles: true }),
+    matchRekordboxTracks(order, { signal }).catch(() => ({})),
+  ]);
+  const locations = new Map<string, string>(files);
+  const mergedProfiles = new Map<string, any>(profiles);
 
-  const exportWithFiles = (button, format, build, mimeType) => {
-    button.addEventListener('click', async () => {
-      if (button.disabled) return;
-      button.disabled = true;
-      try {
-        const order = getOrder();
-        const name = resolveName();
-        const locations = await resolveExportLocations(order);
-        triggerFileDownload(build(order, locations, name), setFileName(name, format), mimeType);
-        const note = exportLinkNote(format, countLinked(order, locations), order.length);
-        if (note) notify(note);
-      } finally {
-        button.disabled = false;
-      }
-    });
-  };
-
-  const m3uBtn = el('button', 'crate-btn crate-btn--ghost crate-btn--small', 'M3U8');
-  m3uBtn.type = 'button';
-  m3uBtn.dataset.crateFocus = 'export:m3u8';
-  exportWithFiles(
-    m3uBtn,
-    'm3u8',
-    (order, locations, name) => exportM3U8(order, { title: name, locations }),
-    'audio/x-mpegurl;charset=utf-8',
-  );
-
-  const xmlBtn = el('button', 'crate-btn crate-btn--ghost crate-btn--small', 'Rekordbox XML');
-  xmlBtn.type = 'button';
-  xmlBtn.dataset.crateFocus = 'export:xml';
-  exportWithFiles(
-    xmlBtn,
-    'xml',
-    (order, locations, name) => exportRekordboxXML(order, { playlistName: name, locations }),
-    'application/xml;charset=utf-8',
-  );
-
-  const csvBtn = el('button', 'crate-btn crate-btn--ghost crate-btn--small', 'CSV');
-  csvBtn.type = 'button';
-  csvBtn.dataset.crateFocus = 'export:csv';
-  csvBtn.addEventListener('click', () => {
-    triggerFileDownload(
-      exportCSV(getOrder()),
-      setFileName(resolveName(), 'csv'),
-      'text/csv;charset=utf-8',
-    );
-  });
-
-  const copyBtn = el('button', 'crate-btn crate-btn--ghost crate-btn--small', 'Copy text');
-  copyBtn.type = 'button';
-  copyBtn.dataset.crateFocus = 'export:text';
-  copyBtn.addEventListener('click', async () => {
-    try {
-      await navigator.clipboard.writeText(setlistText(getOrder()));
-      copyBtn.textContent = 'Copied';
-      copyBtn.setAttribute?.('aria-label', 'Copied');
-      const timer = setTimeout(() => {
-        copyBtn.textContent = 'Copy text';
-        copyBtn.removeAttribute?.('aria-label');
-      }, 1500);
-      (timer as any)?.unref?.();
-    } catch {
-      copyBtn.textContent = 'Copy failed';
-      copyBtn.setAttribute?.('aria-label', 'Copy failed');
-      const timer = setTimeout(() => {
-        copyBtn.textContent = 'Copy text';
-        copyBtn.removeAttribute?.('aria-label');
-      }, 2000);
-      (timer as any)?.unref?.();
-    }
-  });
-
-  actions.append(m3uBtn, xmlBtn, csvBtn, copyBtn);
-
-  if (isBridgeConfigured()) {
-    const syncBtn = el(
-      'button',
-      'crate-btn crate-btn--ghost crate-btn--small',
-      'Sync to Rekordbox',
-    );
-    syncBtn.type = 'button';
-    syncBtn.dataset.crateFocus = 'export:rb-sync';
-    syncBtn.addEventListener('click', async () => {
-      if (syncBtn.disabled) return;
-      syncBtn.disabled = true;
-      try {
-        const order = getOrder();
-        const name = resolveName();
-        const locations = await resolveExportLocations(order);
-        const xml = exportRekordboxXML(order, { playlistName: name, locations });
-        const res = await syncRekordboxXml(xml, name);
-        const linked = countLinked(order, locations);
-        notify(
-          `Synced ${order.length} tracks (${linked} linked) to ${res?.path || 'rekordbox.xml'}`,
-        );
-      } catch (err: any) {
-        notify(`Could not sync to Rekordbox: ${err?.message || err}`, true);
-      } finally {
-        syncBtn.disabled = false;
-      }
-    });
-    actions.appendChild(syncBtn);
+  const trackByKey = new Map<string, any>();
+  for (const track of Array.isArray(order) ? order : []) {
+    if (track?.id) trackByKey.set(track.id, track);
+    if (track?.uri) trackByKey.set(track.uri, track);
   }
 
-  return actions;
+  for (const [key, rec] of Object.entries(rbMatches || {})) {
+    if (!rec || typeof rec !== 'object') continue;
+    const rb = rec as any;
+    const track = trackByKey.get(key);
+    if (rb.path && !locations.has(key)) {
+      locations.set(key, String(rb.path));
+    }
+    const existing =
+      mergedProfiles.get(key) ||
+      (track?.id ? mergedProfiles.get(track.id) : null) ||
+      (track?.uri ? mergedProfiles.get(track.uri) : null) ||
+      null;
+    const rbTags = extractHashtags(rb.comments);
+    const hasRbMeta = Boolean(rb.genre || Number(rb.rating) > 0 || rbTags.length > 0);
+    if (hasRbMeta) {
+      const existingTags = Array.isArray(existing?.my_tags) ? existing.my_tags : [];
+      const combinedTags = Array.from(new Set([...existingTags, ...rbTags]));
+      const merged: Record<string, any> = {
+        ...(existing || {}),
+      };
+      if (rb.genre && !merged.genre) merged.genre = String(rb.genre);
+      if (Number(rb.rating) > 0 && merged.rating == null) merged.rating = Number(rb.rating);
+      if (combinedTags.length > 0) merged.my_tags = combinedTags;
+      mergedProfiles.set(key, merged);
+      if (track?.id) mergedProfiles.set(track.id, merged);
+      if (track?.uri) mergedProfiles.set(track.uri, merged);
+    }
+  }
+
+  return { locations, profiles: mergedProfiles };
 }

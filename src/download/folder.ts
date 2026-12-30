@@ -30,6 +30,9 @@ function openFolderDb() {
 
 /** Opens the picker and remembers what was chosen. Must be called from a user gesture. */
 export async function chooseFolder() {
+  if (!window.showDirectoryPicker) {
+    throw new Error('Directory picker is not supported in this browser');
+  }
   const handle = await window.showDirectoryPicker({ mode: 'readwrite', id: 'crate-downloads' });
   const db = await openFolderDb();
   try {

@@ -1,5 +1,14 @@
 # Changelog
 
+## v2.3.2
+
+### Security hardening, reliability fixes & hot-path speedups
+
+- Hardened `diaton-helper` and frontend download surfaces: confined `POST /decisions/profile` to audio inside `download_root` (plus Rekordbox `master.db` tracks in local mode only), restricted `/rekordbox/*` routes to local mode with directory-confined XML writes, restricted Story Card cover-art fetches to Spotify and Tidal HTTPS CDNs with redirect validation, tightened IPv6 `Host` parsing, escaped Windows `.vbs` startup script arguments, and validated Tidal version-picker links to `https://*.tidal.com`.
+- Fixed local helper history and matching correctness: disabled the 6-hour job TTL in local mode (`job_ttl_seconds=0`) so `On disk` badges and export file links persist alongside downloaded files, fixed `Prefer Extended & Club Mixes` so it searches and upgrades past ISRC Radio Edits when an Extended or Club Mix exists, forwarded Rekordbox `genre`/`rating`/`#MyTag` metadata and cached Gemini DJ profiles into Rekordbox XML exports, synced manual Key/BPM edits into cached Set Builder and Set Planner lists immediately, recovered crashed `'in-progress'` playlist reorders as undoable, and stopped background `ffmpeg`/WASAPI capture if `Edit transition` closes or `ffmpeg` exits early.
+- Eliminated bridge, DOM, and startup overhead: batched `track_profiles` SQLite lookups (`?include_profiles=0` for ownership scans), deduplicated and cached Set Builder/Planner ownership lookups so row drags and filter typing stop issuing redundant helper requests, skipped mounting the transition recorder `MutationObserver` on macOS and Linux, omitted `Content-Type: application/json` on bodyless helper calls, awaited `initTrackDb()` with a bounded `openCursor()` preload, and moved WASAPI WAV writes off PortAudio's real-time callback onto a lock-free `SimpleQueue`.
+- Fixed tracklist, React drawer, and helper edge cases: prevented recommendation rows from clobbering native Mix column widths, restored `PARTIAL_RETRY_MS` retries on partial track records, reset `TrackCoverThumb` fallback state when cover URLs update, added keyboard navigation and timer cleanup to `ExportMenuButton`, unified key-filter `Escape` handling with the overlay stack, bounded filename stems and DASH repeat counts, guarded `DELETE /jobs/<id>` against active downloads, removed unused legacy imperative helpers, and enabled `strictNullChecks`, `strictPropertyInitialization`, and `noImplicitReturns`.
+
 ## v2.3.1
 
 ### Zero-shift Settings modal & pill layout stability

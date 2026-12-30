@@ -47,8 +47,8 @@ function decodeCamelotKey(buf, start, end) {
 
 function decodeAudioKey(buf, start, end) {
   let key = '';
-  let mode = null;
-  let camelot = null;
+  let mode: number | null = null;
+  let camelot: { value: string; color: string } | null = null;
   walkFields(buf, start, end, (fieldNo, wire, pos, limit) => {
     if (fieldNo === 1 && wire === WIRE_LENGTH_DELIMITED) {
       const [val, next] = readString(buf, pos, limit);
@@ -70,8 +70,12 @@ function decodeAudioKey(buf, start, end) {
 }
 
 function decodeAudioAttributesPayload(buf, start, end) {
-  let bpm = null;
-  let key = null;
+  let bpm: number | null = null;
+  let key: {
+    key: string;
+    mode: number | null;
+    camelot: { value: string; color: string } | null;
+  } | null = null;
   walkFields(buf, start, end, (fieldNo, wire, pos, limit) => {
     if (fieldNo === 1 && wire === WIRE_FIXED64) {
       const [val, next] = readDouble(buf, pos, limit);
@@ -119,11 +123,20 @@ export function keyModeFromAttributes(attributes) {
 /** Entries that carry a usable tempo or key, keyed by track id. */
 export function decodeAudioAttributes(buf) {
   const entries = decodeBatchedEntries(buf);
-  const out = [];
+  const out: Array<{
+    id: string;
+    tempo: number | null;
+    key: number | null;
+    mode: number | null;
+    source: string;
+  }> = [];
 
   for (const entry of entries) {
     const attributes = decodeAudioAttributesPayload(buf, entry.start, entry.end);
-    const tempo = Number.isFinite(attributes.bpm) && attributes.bpm > 0 ? attributes.bpm : null;
+    const tempo =
+      attributes.bpm !== null && Number.isFinite(attributes.bpm) && attributes.bpm > 0
+        ? attributes.bpm
+        : null;
     const key = keyModeFromAttributes(attributes);
     if (tempo === null && !key) continue;
 
@@ -144,7 +157,13 @@ export function decodeAudioAttributes(buf) {
  * `failedIds` holds the ids whose request failed, as opposed to ids Spotify has no trait for.
  */
 export async function getAudioAttributesDetailed(ids, { signal }: any = {}) {
-  const entries = [];
+  const entries: Array<{
+    id: string;
+    tempo: number | null;
+    key: number | null;
+    mode: number | null;
+    source: string;
+  }> = [];
   const failedIds = new Set<string>();
   if (!ids?.length) return { entries, failedIds };
 

@@ -5,6 +5,7 @@ import { trackDb } from '../data/trackCache.ts';
 import { loadContextTracks } from '../spotify/contextTracks.ts';
 import { parseTrackId } from '../spotify/uri.ts';
 import { compactKeyLabel } from '../ui/chip.ts';
+import { ESCAPE_PRIORITY, pushEscapeHandler } from '../ui/overlays.ts';
 
 /**
  * Compatible-key + tempo filter.
@@ -25,23 +26,24 @@ import { compactKeyLabel } from '../ui/chip.ts';
 const DIMMED = 'crate-dimmed';
 const DEFAULT_PITCH_WINDOW = 6;
 
-let activeCode = null;
-let activeTempo = null;
+let activeCode: string | null = null;
+let activeTempo: number | null = null;
 let activePitchWindow = DEFAULT_PITCH_WINDOW;
 let matchNowPlaying = false;
 let activeBpmMin: number | null = null;
 let activeBpmMax: number | null = null;
 let activeBpmHalfDouble = true;
-let filterController = null;
+let filterController: AbortController | null = null;
+let removeFilterEscape: (() => void) | null = null;
 const filterListeners = new Set<() => void>();
 
 // The header's match count is over the whole list, never the few dozen rows the client has
 // rendered: `countFor` names the filter and page the number belongs to, `matchCount` is null until
 // the full list has been read (and stays null if it cannot be).
-let countFor = null;
-let matchCount = null;
-let countController = null;
-let headerTimer = null;
+let countFor: string | null = null;
+let matchCount: number | null = null;
+let countController: AbortController | null = null;
+let headerTimer: ReturnType<typeof setTimeout> | null = null;
 
 function normalizeTempo(value) {
   const n = Number(value);
@@ -67,7 +69,7 @@ function hasBlockingOverlay() {
   }
   return Boolean(
     document.querySelector(
-      '#crate-popover:not([hidden]), #crate-header-popover:not([hidden]), .crate-drawer--open, .GenericModal, [role="dialog"]:not([hidden])',
+      '#crate-popover:not([hidden]), #crate-header-popover:not([hidden]), .crate-drawer--open, .crate-dropdown__menu:not([hidden]), .crate-export-menu:not([hidden]), .GenericModal, [role="dialog"]:not([hidden])',
     ),
   );
 }
@@ -454,6 +456,10 @@ export function disposeKeyFilter() {
     clearTimeout(headerTimer);
     headerTimer = null;
   }
+  if (removeFilterEscape) {
+    removeFilterEscape();
+    removeFilterEscape = null;
+  }
   if (filterController) {
     filterController.abort();
     filterController = null;
@@ -464,6 +470,12 @@ export function initKeyFilter() {
   disposeKeyFilter();
   filterController = new AbortController();
   const { signal } = filterController;
+
+  removeFilterEscape = pushEscapeHandler(ESCAPE_PRIORITY.FILTER, () => {
+    if (!isFilterActive() || hasBlockingOverlay()) return false;
+    clearFilter();
+    return true;
+  });
 
   document.addEventListener(
     'click',
@@ -502,12 +514,6 @@ export function initKeyFilter() {
   document.addEventListener(
     'keydown',
     (event) => {
-      if (event.key === 'Escape' && isFilterActive()) {
-        if (hasBlockingOverlay()) return;
-        clearFilter();
-        return;
-      }
-
       if (event.key !== 'Enter' && event.key !== ' ') return;
       const target = event.target;
       if (!(target instanceof Element)) return;

@@ -38,18 +38,18 @@ const NATIVE_CAMELOT_ONLY_RE = /^(?:1[0-2]|[1-9])[AB]$/;
 const NATIVE_HIDDEN_CLASS = 'crate-np-native-hidden';
 const NATIVE_HIDDEN_ATTR = 'data-crate-hidden-native';
 
-let keyHost = null;
-let metaHost = null;
-let nextUpHost = null;
-let infoHost = null;
-let wrapHost = null;
-let widgetHost = null;
-let capsuleHost = null;
-let wrapObserver = null;
+let keyHost: HTMLElement | null = null;
+let metaHost: HTMLElement | null = null;
+let nextUpHost: HTMLElement | null = null;
+let infoHost: Element | null = null;
+let wrapHost: Element | null = null;
+let widgetHost: Element | null = null;
+let capsuleHost: HTMLElement | null = null;
+let wrapObserver: MutationObserver | null = null;
 let renderSeq = 0;
 // The last track whose key badge faded in: redraws for the same track stay still.
 let animatedUri = '';
-let listenerCleanup = null;
+let listenerCleanup: (() => void) | null = null;
 
 function isProtectedNode(node, info, capsule) {
   if (!node || node.nodeType !== 1) return true;
@@ -328,6 +328,7 @@ export function mountNowPlaying(widget) {
  * and the fade-in plays once per track.
  */
 function renderKey(info, trackUri) {
+  if (!keyHost) return;
   const sig = [
     trackUri,
     info.key,
@@ -382,7 +383,8 @@ function renderKey(info, trackUri) {
 }
 
 function renderMeta(info) {
-  const parts = [];
+  if (!metaHost) return;
+  const parts: string[] = [];
   if (CONFIG.bpm) {
     const bpmText = formatBpm(info.tempo);
     if (bpmText) parts.push(bpmText);

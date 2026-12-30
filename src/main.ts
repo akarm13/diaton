@@ -82,6 +82,7 @@ export function shouldSkipStartup(
 ): boolean {
   if (!activeVersion) return false;
   const cmp = compareVersions(incomingVersion, activeVersion);
+  if (cmp === null) return false;
   if (cmp < 0) return true;
   if (cmp === 0 && activeSource === 'local' && incomingSource === 'remote') return true;
   return false;
@@ -122,9 +123,9 @@ async function start() {
   window.__crateVersion = VERSION;
   window.__crateSource = SCRIPT_SOURCE;
 
-  const disposers = [];
-  const registerDispose = (fn) => {
-    if (typeof fn === 'function') disposers.push(fn);
+  const disposers: Array<() => void> = [];
+  const registerDispose = (fn: unknown) => {
+    if (typeof fn === 'function') disposers.push(fn as () => void);
   };
 
   loadConfig();
@@ -144,8 +145,10 @@ async function start() {
   });
   registerDispose(unlistenHistory);
 
-  initTrackDb();
-  await initProductState();
+  await Promise.all([
+    Promise.race([initTrackDb(), new Promise<void>((resolve) => setTimeout(resolve, 1500))]),
+    initProductState(),
+  ]);
 
   // The menus and the Now Playing widget are extras: none of them may stop the column from loading.
   tryOptional('settings menu', () => {
@@ -359,7 +362,7 @@ async function start() {
     while (disposers.length > 0) {
       const fn = disposers.pop();
       try {
-        fn();
+        fn?.();
       } catch {}
     }
   };

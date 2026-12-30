@@ -1,6 +1,6 @@
 import { CONFIG, DEFAULTS, saveConfig, clampColumnWidth, getConfigVersion } from '../config.ts';
 import { hasActiveNegativeMiss, onCacheCleared, trackDb } from '../data/trackCache.ts';
-import { isInfoComplete } from '../spotify/metadata.ts';
+import { isInfoComplete, PARTIAL_RETRY_MS } from '../spotify/metadata.ts';
 import { isLocalUri, parseTrackId } from '../spotify/uri.ts';
 import { getRowTrackUri } from './rows.ts';
 import { camelotFromKey, keyName } from '../music/theory.ts';
@@ -29,8 +29,8 @@ let mixingHidesBpm = false;
 let mixingStateByRoot = new WeakMap<Element, boolean>();
 const shownTracks = new Set<string>();
 
-// Tracks whose metadata we already tried to upgrade this session (prevents refetch loops).
-const upgradeAttempts = new Set<string>();
+// Timestamps of recent partial-metadata upgrade attempts (re-eligible after PARTIAL_RETRY_MS).
+const upgradeAttempts = new Map<string, number>();
 
 onCacheCleared(() => {
   upgradeAttempts.clear();
@@ -452,7 +452,9 @@ export function addInfoToTrack(
     mixing =
       !isRecommendation && CONFIG.hideWithMixing && nativeMixingColumnsVisible(tracklistRoot);
   }
-  mixingHidesBpm = mixing;
+  if (!isRecommendation) {
+    mixingHidesBpm = mixing;
+  }
   const showBpm = CONFIG.bpm && !mixing;
 
   if (!hasAnyDisplayField(showBpm)) {
@@ -511,9 +513,13 @@ export function addInfoToTrack(
 
   delete track.dataset.crateQueued;
 
-  if (!isInfoComplete(info) && !upgradeAttempts.has(id)) {
-    upgradeAttempts.add(id);
-    enqueueTrackLookup?.(id, track);
+  if (!isInfoComplete(info)) {
+    const now = Date.now();
+    const lastAttempt = upgradeAttempts.get(id) ?? 0;
+    if (now - lastAttempt >= PARTIAL_RETRY_MS) {
+      upgradeAttempts.set(id, now);
+      enqueueTrackLookup?.(id, track);
+    }
   }
 
   const sig = buildRenderSig(id, info, { mixing });
@@ -585,7 +591,7 @@ export function updateTracklist(tracklist: Element | null, rowObserver: Intersec
     refreshFilter();
   }
 
-  const rowsToSync = [];
+  const rowsToSync: HTMLElement[] = [];
   for (const row of GridCoordinator.getTrackRows(tracklist)) {
     const recommended = row.closest('[data-testid="recommended-track"]') !== null;
     if (recommended && !CONFIG.recommendations) continue;
@@ -668,7 +674,7 @@ export function updateRecommendations(section: Element | null, rowObserver: Inte
     return;
   }
 
-  const rowsToSync = [];
+  const rowsToSync: HTMLElement[] = [];
   const rowNodes = section.querySelectorAll<HTMLElement>(
     '[data-testid="tracklist-row"], .main-trackList-trackListRow, [role="row"]',
   );

@@ -26,7 +26,7 @@ import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 # Importable whether this runs as a script, a module or an installed helper.
 _THIS_DIR = str(Path(__file__).resolve().parent)
@@ -172,7 +172,19 @@ def _kill_process_group(proc: subprocess.Popen[str]) -> None:
         except ProcessLookupError:
             pass
     else:
-        proc.kill()
+        try:
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                capture_output=True,
+                timeout=5,
+                check=False,
+            )
+        except Exception:
+            pass
+        try:
+            proc.kill()
+        except OSError:
+            pass
     try:
         proc.wait(timeout=2)
     except subprocess.TimeoutExpired:
@@ -403,11 +415,78 @@ def compute_duration_drift(
     return (drift, None)
 
 
+_EXTENDED_TAGS = frozenset({"extended", "club mix"})
+_CONFLICTING_VERSION_TAGS = frozenset(
+    {
+        "remix",
+        "live",
+        "acoustic",
+        "instrumental",
+        "vip",
+        "dub",
+        "sped up",
+        "slowed",
+        "rework",
+        "bootleg",
+        "remaster",
+    }
+)
+
+
+def _same_base_artist_and_title(candidate: dict[str, Any], metadata: dict[str, Any]) -> bool:
+    target_title = str(metadata.get("title") or "")
+    target_artist = str(metadata.get("artist") or "")
+    if not target_artist and isinstance(metadata.get("artists"), list):
+        target_artist = ", ".join(str(a) for a in metadata["artists"] if a)
+    base_target = strip_version_parentheticals(target_title)
+    base_cand = strip_version_parentheticals(candidate.get("title"))
+    if not (base_target and base_cand and base_target == base_cand):
+        return False
+    norm_target_artist = normalize_text(target_artist)
+    norm_cand_artist = normalize_text(candidate.get("artist"))
+    return bool(
+        norm_target_artist
+        and norm_cand_artist
+        and (
+            norm_target_artist == norm_cand_artist
+            or norm_target_artist in norm_cand_artist
+            or norm_cand_artist in norm_target_artist
+        )
+    )
+
+
+def _is_extended_upgrade(candidate: dict[str, Any], metadata: dict[str, Any]) -> bool:
+    """True when candidate is an Extended/Club Mix of the same artist and base track."""
+    cand_tags = extract_version_tags(candidate.get("title"), candidate.get("version"))
+    if not (cand_tags & _EXTENDED_TAGS):
+        return False
+    if not _same_base_artist_and_title(candidate, metadata):
+        return False
+    target_title = str(metadata.get("title") or "")
+    target_tags = extract_version_tags(target_title)
+    if (cand_tags & _CONFLICTING_VERSION_TAGS) != (target_tags & _CONFLICTING_VERSION_TAGS):
+        return False
+    duration_ms = metadata.get("duration_ms")
+    cand_dur = candidate.get("duration_s")
+    if duration_ms is not None and cand_dur is not None:
+        try:
+            wanted_s = float(duration_ms) / 1000.0
+            found_s = float(cand_dur)
+            if found_s < wanted_s - DURATION_DRIFT_THRESHOLD_S:
+                return False
+            if found_s > wanted_s * 3.0 + 60.0:
+                return False
+        except (TypeError, ValueError):
+            pass
+    return True
+
+
 def score_candidate(candidate: dict[str, Any], metadata: dict[str, Any]) -> float:
     """Score how closely a Tidal candidate matches Spotify metadata."""
     target_isrc = str(metadata.get("isrc") or "").strip().upper()
     cand_isrc = str(candidate.get("isrc") or "").strip().upper()
-    if target_isrc and cand_isrc and target_isrc == cand_isrc:
+    prefer_extended = bool(metadata.get("prefer_extended"))
+    if target_isrc and cand_isrc and target_isrc == cand_isrc and not prefer_extended:
         return 1000.0 + _quality_rank_for_candidate(candidate)
 
     score = 0.0
@@ -437,12 +516,16 @@ def score_candidate(candidate: dict[str, Any], metadata: dict[str, Any]) -> floa
             overlap = len(t_tokens & c_tokens) / max(len(t_tokens), len(c_tokens))
             score += 25.0 * overlap
 
+    extended_same_track = prefer_extended and _is_extended_upgrade(candidate, metadata)
+
     # Version tag alignment prevents silently substituting Remix/Radio Edit/Live.
     target_tags = extract_version_tags(target_title)
     cand_tags = extract_version_tags(candidate.get("title"), candidate.get("version"))
     target_versions = extract_version_descriptors(target_title)
     cand_versions = extract_version_descriptors(candidate.get("title"), candidate.get("version"))
-    if target_tags == cand_tags and target_versions != cand_versions:
+    if extended_same_track:
+        score += 20.0
+    elif target_tags == cand_tags and target_versions != cand_versions:
         # Same kind of version, different one: another remixer, or a variant no keyword covers.
         # One side merely saying more ("Live" / "Live at Wembley") is the milder case.
         target_words = {word for text in target_versions for word in text.split()}
@@ -473,23 +556,8 @@ def score_candidate(candidate: dict[str, Any], metadata: dict[str, Any]) -> floa
                 score += 25.0 * (len(t_art & c_art) / max(len(t_art), len(c_art)))
 
     # Duration proximity.
-    prefer_extended = bool(metadata.get("prefer_extended"))
-    is_extended_cand = any(tag in cand_tags for tag in ("extended", "club mix"))
-    same_base_artist = bool(
-        norm_target_artist
-        and norm_cand_artist
-        and (
-            norm_target_artist == norm_cand_artist
-            or norm_target_artist in norm_cand_artist
-            or norm_cand_artist in norm_target_artist
-        )
-    )
-    same_base_title = bool(base_target and base_cand and base_target == base_cand)
-    extended_same_track = (
-        prefer_extended and is_extended_cand and same_base_artist and same_base_title
-    )
     if extended_same_track:
-        score += 12.0
+        score += 35.0
 
     duration_ms = metadata.get("duration_ms")
     cand_dur = candidate.get("duration_s")
@@ -502,7 +570,7 @@ def score_candidate(candidate: dict[str, Any], metadata: dict[str, Any]) -> floa
                 score += 12.0
             elif extended_same_track and float(cand_dur) >= float(duration_ms) / 1000.0:
                 # DJ Extended/Club Mixes are intentionally longer than Spotify Radio Edits.
-                pass
+                score += 20.0
             elif diff <= 15.0:
                 score -= 10.0
             else:
@@ -535,7 +603,9 @@ def select_best_candidate(
     if not candidates:
         return (None, [], "none")
 
-    # 1. Exact ISRC match first.
+    prefer_extended = bool(metadata.get("prefer_extended"))
+
+    # 1. Exact ISRC match first (upgrading to Extended/Club Mix when requested).
     target_isrc = str(metadata.get("isrc") or "").strip().upper()
     if target_isrc:
         isrc_matches = [
@@ -550,9 +620,29 @@ def select_best_candidate(
                 ),
                 reverse=True,
             )
+            top = isrc_matches[0]
+            top_is_extended = bool(
+                extract_version_tags(top.get("title"), top.get("version")) & _EXTENDED_TAGS
+            )
+            if prefer_extended and not top_is_extended:
+                extended_upgrades = [c for c in candidates if _is_extended_upgrade(c, metadata)]
+                if extended_upgrades:
+                    extended_upgrades.sort(
+                        key=lambda c: (
+                            score_candidate(c, metadata),
+                            _quality_rank_for_candidate(c),
+                            c.get("bit_depth") or 0,
+                            c.get("sample_rate") or 0,
+                        ),
+                        reverse=True,
+                    )
+                    ext_ids = {c["id"] for c in extended_upgrades}
+                    ordered_ext = extended_upgrades + [
+                        c for c in isrc_matches if c["id"] not in ext_ids
+                    ]
+                    return (extended_upgrades[0], ordered_ext[:10], "extended_upgrade")
             # If all ISRC matches represent the same recording (similar duration & version),
             # pick the highest lossless quality tier automatically.
-            top = isrc_matches[0]
             distinct = [
                 c
                 for c in isrc_matches
@@ -1227,9 +1317,15 @@ _ILLEGAL_FILENAME_RE = re.compile(r'[<>:"/\\|?*\x00-\x1f\x7f]')
 _CONTENT_RANGE_TOTAL_RE = re.compile(r"bytes\s+\d+-\d+/(\d+)", re.IGNORECASE)
 
 
-def _sanitize_filename_stem(value: str) -> str:
+MAX_FILENAME_STEM_LEN = 140
+MAX_DASH_SEGMENTS = 5000
+
+
+def _sanitize_filename_stem(value: str, max_len: int = MAX_FILENAME_STEM_LEN) -> str:
     cleaned = _ILLEGAL_FILENAME_RE.sub("_", value)
     cleaned = re.sub(r"\s+", " ", cleaned).strip(" .")
+    if max_len > 0 and len(cleaned) > max_len:
+        cleaned = cleaned[:max_len].rstrip(" .-_")
     return cleaned or "Track"
 
 
@@ -1297,7 +1393,17 @@ def parse_stream_manifest(playback_info: dict[str, Any]) -> tuple[list[str], str
             total_segments += 1
             repeat = elem.get("r")
             if repeat is not None:
-                total_segments += int(repeat)
+                try:
+                    repeat_val = int(repeat)
+                except ValueError as exc:
+                    raise RuntimeError(f"Invalid DASH SegmentTimeline repeat count: {repeat!r}") from exc
+                if repeat_val < 0:
+                    raise RuntimeError(f"Unsupported negative DASH repeat count: {repeat_val}")
+                total_segments += repeat_val
+            if total_segments > MAX_DASH_SEGMENTS:
+                raise RuntimeError(
+                    f"DASH manifest segment count exceeds safety limit ({MAX_DASH_SEGMENTS})"
+                )
         init_tpl = seg_tpl.get("initialization")
         start_num = int(seg_tpl.get("startNumber") or "1")
         media_Expanded = media_tpl.replace("$RepresentationID$", rep_id)
@@ -1715,6 +1821,11 @@ def _download_urls_stdlib(
                         futures = [pool.submit(_fetch_part, i) for i in range(parts)]
                         for fut in futures:
                             fut.result()
+                        actual_size = os.fstat(fd).st_size
+                        if actual_size != total_bytes:
+                            raise RuntimeError(
+                                f"Size mismatch after parallel download ({actual_size} != {total_bytes})"
+                            )
                     else:
                         with urllib.request.urlopen(
                             single_url, timeout=per_req_timeout
@@ -2298,18 +2409,40 @@ def process_download(
         try:
             if meta.get("isrc"):
                 raw_items = client.search_by_isrc(str(meta["isrc"]))
-            if not raw_items:
+            want_extended_search = bool(meta.get("prefer_extended")) and not any(
+                bool(
+                    extract_version_tags(item.get("title"), item.get("version")) & _EXTENDED_TAGS
+                )
+                for item in raw_items
+            )
+            if not raw_items or want_extended_search:
                 artist = str(meta.get("artist") or "")
                 if not artist and isinstance(meta.get("artists"), list):
                     artist = " ".join(str(a) for a in meta["artists"] if a)
                 title = str(meta.get("title") or "")
-                query = f"{artist} {title}".strip()
-                if not query:
+                base_title = strip_version_parentheticals(title) or title
+                query = f"{artist} {base_title if want_extended_search else title}".strip()
+                if query:
+                    try:
+                        searched = client.search_tracks(query)
+                    except RuntimeError:
+                        if raw_items:
+                            searched = []
+                        else:
+                            raise
+                    if searched:
+                        seen_ids = {
+                            item.get("id") for item in raw_items if item.get("id") is not None
+                        }
+                        for item in searched:
+                            if item.get("id") not in seen_ids:
+                                raw_items.append(item)
+                                seen_ids.add(item.get("id"))
+                elif not raw_items:
                     return {
                         "status": "error",
                         "error": "No track metadata (isrc/title) provided to match Spotify track on Tidal",
                     }
-                raw_items = client.search_tracks(query)
         except RuntimeError as exc:
             return {"status": "error", "error": str(exc)}
 

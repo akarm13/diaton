@@ -165,7 +165,7 @@ function isFiniteNum(value) {
  */
 export function formatMetaStats(info, config: any = {}) {
   if (!info || typeof info !== 'object') return [];
-  const stats = [];
+  const stats: string[] = [];
 
   if (config.energy && isFiniteNum(info.energy)) stats.push(`E ${Math.round(info.energy)}`);
   if (config.danceability && isFiniteNum(info.danceability)) {

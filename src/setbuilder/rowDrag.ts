@@ -26,7 +26,13 @@ export function dropIndex(rects, from, y) {
 }
 
 export function attachRowDrag(row, index, rows, { onDrop, scrollHost }: any) {
-  let drag = null; // { y, active, target, rects, startScrollTop }
+  let drag: {
+    y: number;
+    active: boolean;
+    target: number;
+    rects: DOMRect[] | null;
+    startScrollTop: number;
+  } | null = null;
   let prevMarked = -1;
   let moveRaf = 0;
   let pendingClientY = 0;

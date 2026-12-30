@@ -35,7 +35,26 @@ import { enqueueDownloadBatch } from './progress.ts';
 const HELPER_READY_TTL_MS = 60_000;
 
 let lastReadyByNeed: Record<string, number> = {};
+let lastReadyConfigSig = '';
 let warnedOutdated = false;
+
+function currentBridgeConfigSig() {
+  return `${String(CONFIG.endpoint || '').trim()}\0${String(CONFIG.token || '').trim()}`;
+}
+
+export function safeTidalCandidateUrl(candidate: any): string {
+  const raw = typeof candidate?.url === 'string' ? candidate.url.trim() : '';
+  if (raw) {
+    try {
+      const parsed = new URL(raw);
+      const host = parsed.hostname.toLowerCase();
+      if (parsed.protocol === 'https:' && (host === 'tidal.com' || host.endsWith('.tidal.com'))) {
+        return parsed.toString();
+      }
+    } catch {}
+  }
+  return candidate?.id != null ? tidalTrackUrl(candidate.id) : '';
+}
 
 /**
  * True when the helper answers and has everything it needs. A failure opens the setup checklist in
@@ -52,6 +71,11 @@ export async function ensureHelperReady({
   notifyFn = notify,
   now = Date.now,
 }: any = {}) {
+  const sig = currentBridgeConfigSig();
+  if (sig !== lastReadyConfigSig) {
+    lastReadyByNeed = {};
+    lastReadyConfigSig = sig;
+  }
   const needKey = DOWNLOAD_FORMAT_BY_ID[format]?.needsFfmpeg ? 'ffmpeg' : 'native';
   if (now() - (lastReadyByNeed[needKey] || 0) < HELPER_READY_TTL_MS) return true;
   const status = await statusFn({ format });
@@ -79,6 +103,7 @@ export async function ensureHelperReady({
 
 export function forgetHelperReady() {
   lastReadyByNeed = {};
+  lastReadyConfigSig = '';
 }
 
 /** Let the out-of-date notice show again. For tests: a session shows it once. */
@@ -149,7 +174,7 @@ function readDomTrackMeta(uri) {
     return details;
   }
   if (typeof document === 'undefined' || typeof document.querySelector !== 'function') return null;
-  const rows = document.querySelectorAll?.('[data-crate-uri]') ?? [];
+  const rows = document.querySelectorAll?.<HTMLElement>('[data-crate-uri]') ?? [];
   for (const row of rows) {
     if (row?.dataset?.crateUri !== uri) continue;
     const title = row.querySelector?.('a[href*="/track/"]')?.textContent?.trim() || '';
@@ -193,8 +218,8 @@ export function buildTrackMetadata(uri, trackMetaMap: any = null) {
       ? hint.duration_ms
       : Number.isFinite(info?.duration_ms) && info.duration_ms > 0
         ? info.duration_ms
-        : Number.isFinite(domMeta?.duration_ms) && domMeta.duration_ms > 0
-          ? domMeta.duration_ms
+        : Number.isFinite(domMeta?.duration_ms) && (domMeta?.duration_ms ?? 0) > 0
+          ? domMeta!.duration_ms
           : null;
   const bpm =
     Number.isFinite(info?.tempo) && info.tempo > 0
@@ -383,7 +408,7 @@ export function chooseCandidate(job, { expectedDurationMs = null, signal = null 
       const delta = formatDurationDelta(durSeconds, expectedDurationMs);
       const audioText = describeAudio(candidate);
 
-      const metaParts = [];
+      const metaParts: string[] = [];
       if (durText) {
         metaParts.push(delta ? `${durText} (${delta.label}${delta.rough ? ' ⚠' : ''})` : durText);
       }
@@ -397,7 +422,7 @@ export function chooseCandidate(job, { expectedDurationMs = null, signal = null 
       row.addEventListener('click', () => finish(candidate.id));
       entry.appendChild(row);
 
-      const tidalHref = candidate.url || (candidate.id != null ? tidalTrackUrl(candidate.id) : '');
+      const tidalHref = safeTidalCandidateUrl(candidate);
       if (tidalHref) {
         const link = el('a', 'crate-btn crate-btn--ghost crate-btn--small', 'Open on Tidal');
         link.href = tidalHref;
@@ -616,8 +641,8 @@ async function downloadOne(
 }
 
 function dedupeTrackUris(uris) {
-  const seen = new Set();
-  const out = [];
+  const seen = new Set<string>();
+  const out: string[] = [];
   for (const uri of uris || []) {
     if (!isTrackUri(uri)) continue;
     if (seen.has(uri)) continue;

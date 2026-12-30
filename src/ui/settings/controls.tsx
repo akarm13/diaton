@@ -197,7 +197,7 @@ export function SelectRow({
 
   useEffect(() => {
     const host = hostRef.current;
-    if (!host) return;
+    if (!host) return undefined;
     host.textContent = '';
     const controller = new AbortController();
     const trigger = createDropdown({

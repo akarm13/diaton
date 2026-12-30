@@ -53,7 +53,7 @@ function decodeDateMessage(buf, start, end) {
 }
 
 function decodeAlbumMessage(buf, start, end) {
-  let date = null;
+  let date: { year: number; month: number; day: number } | null = null;
   walkFields(buf, start, end, (fieldNo, wire, pos, limit) => {
     if (fieldNo === 6 && wire === WIRE_LENGTH_DELIMITED) {
       const [subStart, subEnd, next] = readLengthDelimited(buf, pos, limit);
@@ -65,10 +65,10 @@ function decodeAlbumMessage(buf, start, end) {
 }
 
 function decodeTrackMetadata(buf, start, end) {
-  let popularity = null;
-  let releaseDate = null;
-  let durationMs = null;
-  let isrc = null;
+  let popularity: number | null = null;
+  let releaseDate: { year: number; month: number; day: number } | null = null;
+  let durationMs: number | null = null;
+  let isrc: string | null = null;
 
   walkFields(buf, start, end, (fieldNo, wire, pos, limit) => {
     if (fieldNo === 3 && wire === WIRE_LENGTH_DELIMITED) {
@@ -98,11 +98,16 @@ function decodeTrackMetadata(buf, start, end) {
     }
   });
 
-  return { popularity, releaseDate, durationMs, isrc };
+  return {
+    popularity: popularity as number | null,
+    releaseDate: releaseDate as { year: number; month: number; day: number } | null,
+    durationMs: durationMs as number | null,
+    isrc: isrc as string | null,
+  };
 }
 
 function decodeAnyPayloadBounds(buf, start, end) {
-  let payload = null;
+  let payload: { start: number; end: number } | null = null;
   walkFields(buf, start, end, (fieldNo, wire, pos, limit) => {
     if (fieldNo === 2 && wire === WIRE_LENGTH_DELIMITED) {
       const [subStart, subEnd, next] = readLengthDelimited(buf, pos, limit);
@@ -115,7 +120,7 @@ function decodeAnyPayloadBounds(buf, start, end) {
 
 function decodeRawEntry(buf, start, end) {
   let entityUri = '';
-  let payload = null;
+  let payload: { start: number; end: number } | null = null;
 
   walkFields(buf, start, end, (fieldNo, wire, pos, limit) => {
     if (fieldNo === 2 && wire === WIRE_LENGTH_DELIMITED) {
@@ -130,12 +135,13 @@ function decodeRawEntry(buf, start, end) {
     }
   });
 
-  if (!entityUri || !payload) return null;
+  const bounds = payload as { start: number; end: number } | null;
+  if (!entityUri || !bounds) return null;
   const parts = entityUri.split(':');
   const id = parts[0] === 'spotify' && parts[2] ? parts[2] : null;
   if (!id) return null;
 
-  return { entityUri, id, start: payload.start, end: payload.end };
+  return { entityUri, id, start: bounds.start, end: bounds.end };
 }
 
 function decodeExtensionArray(buf, start, end, entries) {
@@ -155,7 +161,7 @@ function decodeExtensionArray(buf, start, end, entries) {
  */
 export function decodeBatchedEntries(buf) {
   if (!(buf instanceof Uint8Array) || buf.length === 0) return [];
-  const entries = [];
+  const entries: Array<{ entityUri: string; id: string; start: number; end: number }> = [];
 
   walkFields(buf, 0, buf.length, (fieldNo, wire, pos, limit) => {
     if (fieldNo === 2 && wire === WIRE_LENGTH_DELIMITED) {
@@ -177,7 +183,13 @@ export function decodeBatchedEntries(buf) {
 /** Decode extended-metadata kind 10 (Track v4) into `{ id, popularity, release_date, isrc, duration_ms }`. */
 export function decodeExtendedMetadataResponse(buf) {
   const entries = decodeBatchedEntries(buf);
-  const results = [];
+  const results: Array<{
+    id: string;
+    popularity: number;
+    release_date: string;
+    isrc: string | null;
+    duration_ms: number | null;
+  }> = [];
 
   for (const entry of entries) {
     const meta = decodeTrackMetadata(buf, entry.start, entry.end);

@@ -324,7 +324,6 @@ function syncActiveTrackRow() {
     const targetUri = state.active ? state.currentUri : null;
     if (markedRowEl && (!markedRowEl.isConnected || markedRowEl.dataset?.crateUri !== targetUri)) {
       markedRowEl.classList?.remove?.('crate-row-downloading');
-      markedRowEl.style?.setProperty?.('--crate-dl-pct', '0%');
       markedRowEl = null;
     }
     if (!targetUri) return;
@@ -339,8 +338,6 @@ function syncActiveTrackRow() {
     }
     if (markedRowEl) {
       markedRowEl.classList?.add?.('crate-row-downloading');
-      const pct = state.progress != null ? Math.max(4, Math.round(state.progress)) : 18;
-      markedRowEl.style?.setProperty?.('--crate-dl-pct', `${pct}%`);
     }
   } catch {}
 }
@@ -862,7 +859,6 @@ export function disposeDownloadProgress() {
   if (markedRowEl) {
     try {
       markedRowEl.classList?.remove?.('crate-row-downloading');
-      markedRowEl.style?.setProperty?.('--crate-dl-pct', '0%');
     } catch {}
   }
   markedRowEl = null;

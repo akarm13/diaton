@@ -117,6 +117,7 @@ class RekordboxLibrary:
         self._by_isrc: dict[str, dict[str, Any]] = {}
         self._by_artist_title: dict[tuple[str, str], dict[str, Any]] = {}
         self._by_path: dict[str, dict[str, Any]] = {}
+        self._resolved_paths: set[str] | None = None
 
     @property
     def db_path(self) -> Path:
@@ -144,6 +145,7 @@ class RekordboxLibrary:
             self._by_isrc = {}
             self._by_artist_title = {}
             self._by_path = {}
+            self._resolved_paths = None
             self._loaded_at = now
             return
 
@@ -178,7 +180,37 @@ class RekordboxLibrary:
         self._by_isrc = by_isrc
         self._by_artist_title = by_artist_title
         self._by_path = by_path
+        self._resolved_paths = None
         self._loaded_at = now
+
+    def resolve_library_path(self, raw_path: str | Path) -> Path | None:
+        """Return canonical `Path` only if `raw_path` matches a track indexed in Rekordbox."""
+        if not raw_path:
+            return None
+        try:
+            candidate = Path(raw_path).expanduser().resolve()
+        except OSError:
+            return None
+        if not candidate.is_file():
+            return None
+        norm_candidate = str(candidate).replace("\\", "/").lower()
+        norm_raw = str(raw_path).replace("\\", "/").lower()
+        with self._lock:
+            self._load_locked()
+            if norm_candidate in self._by_path or norm_raw in self._by_path:
+                return candidate
+            if self._resolved_paths is None:
+                resolved_set: set[str] = set()
+                for rec in self._records:
+                    try:
+                        rp = Path(rec["path"]).expanduser().resolve()
+                        resolved_set.add(str(rp).replace("\\", "/").lower())
+                    except OSError:
+                        continue
+                self._resolved_paths = resolved_set
+            if norm_candidate in self._resolved_paths:
+                return candidate
+        return None
 
     def status(self, *, refresh: bool = False) -> dict[str, Any]:
         available = self._db_factory is not None or pyrekordbox_available()
@@ -286,11 +318,17 @@ _lib_lock = threading.Lock()
 
 def get_library(download_root: Path | None = None) -> RekordboxLibrary:
     global _default_library
+    expected_db = default_db_path()
+    expected_xml = default_xml_path(download_root)
     with _lib_lock:
-        if _default_library is None:
+        if (
+            _default_library is None
+            or _default_library.db_path != expected_db
+            or _default_library.xml_path != expected_xml
+        ):
             _default_library = RekordboxLibrary(
-                db_path=default_db_path(),
-                xml_path=default_xml_path(download_root),
+                db_path=expected_db,
+                xml_path=expected_xml,
             )
         return _default_library
 
@@ -304,3 +342,10 @@ def match_tracks(
     download_root: Path | None = None,
 ) -> dict[str, dict[str, Any]]:
     return get_library(download_root).match_tracks(tracks)
+
+
+def resolve_library_path(
+    raw_path: str | Path,
+    download_root: Path | None = None,
+) -> Path | None:
+    return get_library(download_root).resolve_library_path(raw_path)

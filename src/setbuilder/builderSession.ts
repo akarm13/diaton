@@ -111,6 +111,7 @@ function buildOnwardIndex(candidates: any[]) {
 
     let total = 0;
     for (const targetCode of compatCodes) {
+      if (!targetCode) continue;
       const arr = buckets.get(targetCode);
       if (!arr || arr.length === 0) continue;
 

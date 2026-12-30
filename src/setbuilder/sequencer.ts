@@ -121,6 +121,7 @@ export function toCandidate(track, info: any = track) {
   if (!camelot) return null;
 
   const parsed = keyFromCamelot(camelot);
+  if (!parsed) return null;
   const rawKey = info.key ?? track.key;
   const rawMode = info.mode ?? track.mode;
   const key = isValidKey(rawKey, rawMode) ? rawKey : parsed.key;
@@ -271,7 +272,7 @@ function buildTrackMetrics(tracks) {
   const spanT = maxT > minT ? maxT - minT : 0;
 
   const allIndices = new Array(n);
-  const valenceIndices = [];
+  const valenceIndices: number[] = [];
   for (let i = 0; i < n; i += 1) {
     allIndices[i] = i;
     const t = tracks[i];
@@ -372,7 +373,7 @@ function buildArtistTables(tracks, artistWindow, targetLength) {
   const n = tracks.length;
   const artistId = new Int32Array(n).fill(-1);
   const idByName = new Map();
-  const counts = [];
+  const counts: number[] = [];
 
   for (let i = 0; i < n; i += 1) {
     const name = primaryArtist(tracks[i]);
@@ -681,7 +682,7 @@ function resolveSlots(tracks, { startUri = null, endUri = null, fixed = null }: 
   const end = indexOfUri(endUri);
   if (end >= 0 && !placed[end] && n > 1) place(end, n - 1);
 
-  const wanted = [];
+  const wanted: Array<{ track: number; index: number }> = [];
   for (const entry of Array.isArray(fixed) ? fixed : []) {
     const track = indexOfUri(entry?.uri);
     const index = Number(entry?.index);
@@ -811,7 +812,7 @@ function greedyOrder(ctx, slots, first) {
     if (slots[p] >= 0) taken[slots[p]] = 1;
   }
   if (first >= 0) taken[first] = 1;
-  const pool = [];
+  const pool: number[] = [];
   for (let track = 0; track < n; track += 1) {
     if (!taken[track]) pool.push(track);
   }
@@ -1026,6 +1027,7 @@ function optimize(ctx, order, slots) {
     }
   };
   const maxPenDropIn = (lo, hi) => {
+    if (!prefixPen) return 0;
     const winHi = hi + maxArtistW < n - 1 ? hi + maxArtistW : n - 1;
     return prefixPen[winHi] - (lo > 0 ? prefixPen[lo - 1] : 0);
   };
@@ -1453,7 +1455,7 @@ export function orderSet(
     for (let p = 0; p < n; p += 1) {
       if (slots[p] >= 0) taken[slots[p]] = 1;
     }
-    const free = [];
+    const free: number[] = [];
     for (let track = 0; track < n; track += 1) {
       if (!taken[track]) free.push(track);
     }
@@ -1461,7 +1463,7 @@ export function orderSet(
     openers = startCandidates(ctx, free, limit);
   }
 
-  let best = null;
+  let best: Int32Array | null = null;
   let bestScore = -Infinity;
   for (const first of openers) {
     const order = optimize(ctx, greedyOrder(ctx, slots, first), slots);
@@ -1472,7 +1474,7 @@ export function orderSet(
     }
   }
 
-  return Array.from(best, (track: number) => tracks[track]);
+  return best ? Array.from(best, (track: number) => tracks[track]) : [];
 }
 
 /** Backwards-compatible alias for `orderSet`. */
@@ -1589,7 +1591,7 @@ export function selectAndOrderSubset(
   if (startIdx >= 0) heldSet.add(startIdx);
   if (endIdx >= 0) heldSet.add(endIdx);
 
-  const fixedEntries = [];
+  const fixedEntries: Array<{ track: number; index: number }> = [];
   for (const entry of Array.isArray(constraints?.fixed) ? constraints.fixed : []) {
     const trackIdx = indexOfUri(entry?.uri);
     const idx = Number(entry?.index);
@@ -1655,7 +1657,7 @@ export function selectAndOrderSubset(
 
   let openers = [-1];
   if (initSlots[0] < 0) {
-    const free = [];
+    const free: number[] = [];
     for (let idx = 0; idx < n; idx += 1) {
       if (!heldSet.has(idx)) free.push(idx);
     }
@@ -1725,7 +1727,7 @@ export function selectAndOrderSubset(
         const nextK = curK + 1;
         const nextSlots = resolveSubsetSlots(n, nextK, startIdx, endIdx, fixedEntries);
         const freeBase = bestOrder.filter((idx) => !heldSet.has(idx));
-        let bestAdded = null;
+        let bestAdded: number[] | null = null;
         let bestAddedEval = bestEval;
         let bestErr = Math.abs(diffMs);
 
@@ -1771,7 +1773,7 @@ export function selectAndOrderSubset(
         const nextK = curK - 1;
         const nextSlots = resolveSubsetSlots(n, nextK, startIdx, endIdx, fixedEntries);
         const freeBase = bestOrder.filter((idx) => !heldSet.has(idx));
-        let bestDropped = null;
+        let bestDropped: number[] | null = null;
         let bestDroppedEval = bestEval;
         let bestErr = Math.abs(diffMs);
 
@@ -1856,8 +1858,8 @@ export function scoreSeams(ordered) {
     };
   }
 
-  const seams = [];
-  const roughIndices = [];
+  const seams: any[] = [];
+  const roughIndices: number[] = [];
   let total = 0;
 
   for (let i = 1; i < ordered.length; i += 1) {
@@ -1875,12 +1877,12 @@ export function scoreSeams(ordered) {
   }
 
   // A track is an outlier when every transition touching it is a clash.
-  const outlierIndices = [];
+  const outlierIndices: number[] = [];
   for (let i = 0; i < ordered.length; i += 1) {
     const incoming = i > 0 ? seams[i - 1] : null;
     const outgoing = i < ordered.length - 1 ? seams[i] : null;
     const incident = [incoming, outgoing].filter(Boolean);
-    if (incident.length > 0 && incident.every((seam) => seam.level === 'clash')) {
+    if (incident.length > 0 && incident.every((seam) => seam?.level === 'clash')) {
       outlierIndices.push(i);
     }
   }

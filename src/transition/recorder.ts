@@ -609,7 +609,19 @@ function titlesMatchLoosely(a: string, b: string): boolean {
   return na === nb || na.includes(nb) || nb.includes(na);
 }
 
+/** Return false on non-Windows browsers so macOS/Linux skip attaching a full-body observer. */
+export function isRecorderPlatformSupported(nav: any = (globalThis as any).navigator): boolean {
+  if (!nav || typeof nav !== 'object') return true;
+  const raw = String(nav.userAgentData?.platform || nav.platform || nav.userAgent || '').trim();
+  if (!raw) return true;
+  return /win/i.test(raw);
+}
+
 export function initTransitionRecorder(): () => void {
+  if (!isRecorderPlatformSupported()) {
+    return () => {};
+  }
+
   let state: 'idle' | 'recording' | 'saving' = 'idle';
   let startedAt = 0;
   let timerId: ReturnType<typeof setInterval> | null = null;
@@ -621,6 +633,7 @@ export function initTransitionRecorder(): () => void {
   let recTrackBTitle = '';
   let lastFile = '';
   let activeControls: HTMLElement | null = null;
+  let activePanel: HTMLElement | null = null;
   let liveRecBtn: HTMLButtonElement | null = null;
   let disposed = false;
   let capabilityState: 'unknown' | 'checking' | 'available' | 'unavailable' = 'unknown';
@@ -670,7 +683,9 @@ export function initTransitionRecorder(): () => void {
       notify(`Could not save recording: ${err?.message || err}`, true);
     } finally {
       state = 'idle';
-      if (!disposed) renderControls(wrap, panel);
+      if (!disposed && wrap.isConnected && panel.isConnected) {
+        renderControls(wrap, panel);
+      }
     }
   };
 
@@ -747,6 +762,10 @@ export function initTransitionRecorder(): () => void {
           stopTimer();
           timerId = setInterval(() => {
             if (disposed || state !== 'recording') return;
+            if (!panel.isConnected || !wrap.isConnected) {
+              void finishRecording(wrap, panel);
+              return;
+            }
             if (liveRecBtn) {
               liveRecBtn.textContent = `■ ${formatTimer((Date.now() - startedAt) / 1000)}`;
             }
@@ -796,7 +815,11 @@ export function initTransitionRecorder(): () => void {
     if (disposed) return;
     const found = findEditTransitionHeader(document);
     if (!found) {
+      if (state === 'recording' && activeControls && activePanel) {
+        void finishRecording(activeControls, activePanel);
+      }
       if (activeControls && !activeControls.isConnected) activeControls = null;
+      if (activePanel && !activePanel.isConnected) activePanel = null;
       return;
     }
     const { panel, saveBtn } = found;
@@ -826,21 +849,52 @@ export function initTransitionRecorder(): () => void {
 
     const wrap = el('div', CONTROLS_CLASS);
     activeControls = wrap;
+    activePanel = panel;
     renderControls(wrap, panel);
     saveBtn.parentElement?.insertBefore(wrap, saveBtn);
   };
 
   let scanQueued = false;
+  let scanTimer: ReturnType<typeof setTimeout> | null = null;
   const scheduleScan = () => {
     if (scanQueued || disposed) return;
     scanQueued = true;
-    setTimeout(() => {
+    scanTimer = setTimeout(() => {
+      scanTimer = null;
       scanQueued = false;
       scan();
     }, 250);
   };
 
-  const observer = new MutationObserver(scheduleScan);
+  const hasElementNode = (list: NodeList) => {
+    for (let i = 0; i < list.length; i += 1) {
+      if (list[i].nodeType === Node.ELEMENT_NODE) return true;
+    }
+    return false;
+  };
+
+  const onMutations = (records: MutationRecord[]) => {
+    if (disposed) return;
+    if (state === 'recording' && activePanel && !activePanel.isConnected) {
+      if (activeControls) void finishRecording(activeControls, activePanel);
+      return;
+    }
+    for (let i = 0; i < records.length; i += 1) {
+      const rec = records[i];
+      if (
+        rec.target instanceof Element &&
+        rec.target.closest('.crate-rec, .crate-drawer, .crate-popover, .crate-dl-pill, .crate-np')
+      ) {
+        continue;
+      }
+      if (hasElementNode(rec.addedNodes) || hasElementNode(rec.removedNodes)) {
+        scheduleScan();
+        return;
+      }
+    }
+  };
+
+  const observer = new MutationObserver(onMutations);
   if (document?.body) {
     observer.observe(document.body, { childList: true, subtree: true });
   }
@@ -848,10 +902,19 @@ export function initTransitionRecorder(): () => void {
 
   return () => {
     disposed = true;
+    if (scanTimer !== null) {
+      clearTimeout(scanTimer);
+      scanTimer = null;
+    }
     stopTimer();
+    if (state === 'recording') {
+      state = 'idle';
+      void stopTransitionRecord({ start_ms: trackAMs, end_ms: trackBMs }).catch(() => {});
+    }
     observer.disconnect();
     activeControls?.remove();
     activeControls = null;
+    activePanel = null;
     liveRecBtn = null;
   };
 }

@@ -93,7 +93,7 @@ function isAudioFeaturesGone() {
 }
 
 const chunkArray = (array, size) => {
-  const chunks = [];
+  const chunks: any[][] = [];
   for (let i = 0; i < array.length; i += size) {
     chunks.push(array.slice(i, i + size));
   }
@@ -213,7 +213,7 @@ async function getFeaturesForChunk(chunk, { signal }: any = {}) {
 
 /** audio-features for `ids`, plus the ids the endpoint never answered for. */
 export async function getFeaturesDetailed(ids, { signal }: any = {}) {
-  const features = [];
+  const features: any[] = [];
   const unanswered = new Set<string>();
   if (!ids?.length) return { features, unanswered };
 
@@ -233,7 +233,7 @@ export async function getFeatures(ids, { signal }: any = {}) {
 export async function getTrackFeatures(ids, { signal }: any = {}) {
   if (!ids?.length) return [];
   const chunks = chunkArray(ids, CHUNK_SIZE);
-  const allMeta = [];
+  const allMeta: any[] = [];
 
   for (const chunk of chunks) {
     if (signal?.aborted) break;
@@ -506,7 +506,7 @@ async function fetchNetworkBatch(idsToFetch, { signal }: any = {}): Promise<Map<
   if (signal?.aborted) return resolved;
 
   const now = Date.now();
-  const idbUpdates = [];
+  const idbUpdates: Array<{ id: string; val: any }> = [];
 
   for (const id of idsToFetch) {
     const merged = mergeTrackRecord(
@@ -564,7 +564,7 @@ export async function getTrackInfoBatch(ids, { signal }: any = {}) {
   // 2. Hydrate from IndexedDB.
   if (needsIdb.length > 0 && !signal?.aborted) {
     const fromIdb: any = await idb.getMany(needsIdb);
-    const expired = [];
+    const expired: string[] = [];
     for (const item of fromIdb) {
       if (isNegativeMiss(item.val)) {
         if (!isNegativeExpired(item.val, now)) {
@@ -583,8 +583,8 @@ export async function getTrackInfoBatch(ids, { signal }: any = {}) {
 
   // 3. Split remaining work into already-in-flight IDs vs fresh IDs to fetch now.
   const waitingOn: Array<Promise<Map<string, any> | undefined>> = [];
-  const idsToFetch = [];
-  const joinedIds = [];
+  const idsToFetch: string[] = [];
+  const joinedIds: string[] = [];
 
   for (const id of uniqueIds) {
     if (isInfoComplete(trackDb[id])) {
@@ -646,7 +646,7 @@ export async function getTrackInfoBatch(ids, { signal }: any = {}) {
   if (joinedIds.length > 0 && !signal?.aborted) {
     const retryNow = Date.now();
     const retryWaits = new Set<Promise<Map<string, any> | undefined>>();
-    const retryIds = [];
+    const retryIds: string[] = [];
     for (const id of joinedIds) {
       const known = trackDb[id] ?? localResolved.get(id);
       if (isInfoComplete(known) || getNegativeMiss(id, retryNow)) continue;
@@ -686,7 +686,11 @@ export async function getTrackSourceComparison(id, { signal }: any = {}) {
   // In tenths of a BPM, like the tempos themselves: rounding each side first hid a real difference
   // (127.4 against 127.6 read as 1) and invented none where there was one (127.5 against 128.4).
   const tempoDiff =
-    cached && attributes && hasValidTempo(cached) && hasValidTempo(attributes)
+    cached &&
+    attributes &&
+    attributes.tempo !== null &&
+    hasValidTempo(cached) &&
+    hasValidTempo(attributes)
       ? Math.round(Math.abs(cached.tempo - attributes.tempo) * 10) / 10
       : null;
 

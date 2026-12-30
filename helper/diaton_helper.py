@@ -122,9 +122,17 @@ WantedBy=default.target
 """
 
 
+def _vbs_arg(arg: str) -> str:
+    if any(ch in arg for ch in ("\r", "\n", "\x00")):
+        raise ValueError(f"Unsupported control character in startup argument: {arg!r}")
+    # Escape internal quotes for Windows CLI parsing, then double all quotes for the VBScript literal.
+    cmd_quoted = '"' + arg.replace('"', '\\"') + '"'
+    return cmd_quoted.replace('"', '""')
+
+
 def windows_startup_script(command: list[str]) -> str:
     """A .vbs in the Startup folder: runs the helper with no console window."""
-    quoted = " ".join(f'""{arg}""' for arg in command)
+    quoted = " ".join(_vbs_arg(arg) for arg in command)
     return f'CreateObject("WScript.Shell").Run "{quoted}", 0, False\r\n'
 
 
@@ -179,13 +187,28 @@ def autostart_on(music_dir: Path, port: int) -> Path:
     return path
 
 
-def autostart_off() -> Path | None:
+def _stop_windows_helper(port: int) -> None:
+    ps_stop = (
+        f"Get-NetTCPConnection -LocalAddress 127.0.0.1 -LocalPort {int(port)} "
+        "-State Listen -ErrorAction SilentlyContinue | "
+        "Select-Object -ExpandProperty OwningProcess -Unique | "
+        "ForEach-Object { Stop-Process -Id $_ -Force -ErrorAction SilentlyContinue }"
+    )
+    subprocess.run(
+        ["powershell", "-NoProfile", "-NonInteractive", "-Command", ps_stop],
+        capture_output=True,
+    )
+
+
+def autostart_off(port: int = DEFAULT_PORT) -> Path | None:
     platform = _platform()
     path = autostart_paths()[platform]
     if platform == "darwin":
         subprocess.run(["launchctl", "bootout", f"gui/{os.getuid()}", str(path)], capture_output=True)
     elif platform == "linux":
         subprocess.run(["systemctl", "--user", "disable", "--now", f"{SERVICE}.service"], capture_output=True)
+    elif platform == "win32":
+        _stop_windows_helper(port)
     if path.exists():
         path.unlink()
         return path
@@ -203,16 +226,7 @@ def restart_autostart(port: int = DEFAULT_PORT) -> bool:
     if not script_path.exists():
         return False
     if platform == "win32":
-        ps_stop = (
-            f"Get-NetTCPConnection -LocalAddress 127.0.0.1 -LocalPort {int(port)} "
-            "-State Listen -ErrorAction SilentlyContinue | "
-            "Select-Object -ExpandProperty OwningProcess -Unique | "
-            "ForEach-Object { Stop-Process -Id $_ -Force -ErrorAction SilentlyContinue }"
-        )
-        subprocess.run(
-            ["powershell", "-NoProfile", "-NonInteractive", "-Command", ps_stop],
-            capture_output=True,
-        )
+        _stop_windows_helper(port)
         try:
             subprocess.Popen(["wscript", str(script_path)])
             return True
@@ -273,6 +287,7 @@ def cmd_run(args: argparse.Namespace) -> int:
         download_root=music_dir,
         db_path=db_dir / "jobs.db",
         public_url="",
+        job_ttl_seconds=0,
         max_disk_gb=0,
         file_ttl_hours=0,
     )
@@ -395,7 +410,7 @@ def cmd_autostart(args: argparse.Namespace) -> int:
         path = autostart_on(Path(args.dir).expanduser().resolve(), args.port)
         print(f"Autostart on: {path}")
     else:
-        removed = autostart_off()
+        removed = autostart_off(port=args.port)
         print(f"Autostart off{f': removed {removed}' if removed else ''}.")
     return 0
 

@@ -97,7 +97,7 @@ export function exportM3U8(tracks, { title, locations }: any = {}) {
 
   for (const track of tracks ?? []) {
     const f = resolveFields(track);
-    const metaParts = [];
+    const metaParts: string[] = [];
     if (f.camelot) metaParts.push(f.camelot);
     if (f.bpm !== null) metaParts.push(`${Math.round(f.bpm)} BPM`);
     if (metaParts.length > 0) lines.push(`# ${metaParts.join(' · ')}`);
@@ -195,8 +195,8 @@ export function exportRekordboxXML(
   const list = Array.isArray(tracks) ? tracks : [];
   const safePlaylistName = escapeXml(cleanSingleLine(playlistName) || 'Diaton Set');
 
-  const trackLines = [];
-  const playlistRefs = [];
+  const trackLines: string[] = [];
+  const playlistRefs: string[] = [];
 
   list.forEach((track, index) => {
     const id = index + 1;
@@ -218,7 +218,7 @@ export function exportRekordboxXML(
     const grouping = cleanSingleLine(track?.grouping || track?.setRole || prof?.set_role || '');
     if (grouping) attrs.push(`Grouping="${escapeXml(grouping)}"`);
     const ratingVal = rekordboxRating(
-      track?.rating ?? track?.clubEnergyStars ?? prof?.club_energy_stars,
+      track?.rating ?? track?.clubEnergyStars ?? prof?.rating ?? prof?.club_energy_stars,
     );
     if (ratingVal !== null) attrs.push(`Rating="${ratingVal}"`);
     const myTags = Array.isArray(track?.myTags)

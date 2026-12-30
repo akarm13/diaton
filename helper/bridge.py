@@ -64,7 +64,7 @@ import recorder  # noqa: E402
 import rekordbox  # noqa: E402
 import tidal_auth  # noqa: E402
 
-HELPER_VERSION = "2.3.1"
+HELPER_VERSION = "2.3.2"
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1", "[::1]"}
 
 MUSIC_PY = os.environ.get("TIDDL_MUSIC_PY", os.environ.get("MUSIC_PY", "")).strip()
@@ -248,6 +248,7 @@ class JobStore:
         self.db_path = Path(db_path)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
+        self._closed = False
         self._conn = sqlite3.connect(str(self.db_path), check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
         with self._lock:
@@ -294,6 +295,9 @@ class JobStore:
 
     def close(self) -> None:
         with self._lock:
+            if self._closed:
+                return
+            self._closed = True
             self._conn.close()
 
     @staticmethod
@@ -347,6 +351,8 @@ class JobStore:
 
     def get(self, job_id: str) -> dict[str, Any] | None:
         with self._lock:
+            if self._closed:
+                return None
             row = self._conn.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
             return self._row_to_dict(row) if row is not None else None
 
@@ -433,6 +439,8 @@ class JobStore:
             "error": ("error", lambda v: v),
         }
         with self._lock:
+            if self._closed:
+                return None
             exists = self._conn.execute("SELECT 1 FROM jobs WHERE id = ?", (job_id,)).fetchone()
             if exists is None:
                 return None
@@ -488,6 +496,8 @@ class JobStore:
 
     def delete(self, job_id: str) -> dict[str, Any] | None:
         with self._lock:
+            if self._closed:
+                return None
             row = self._conn.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
             if row is None:
                 return None
@@ -495,6 +505,21 @@ class JobStore:
             self._conn.execute("DELETE FROM jobs WHERE id = ?", (job_id,))
             self._conn.commit()
             return job
+
+    def delete_if_idle(self, job_id: str) -> tuple[dict[str, Any] | None, bool]:
+        """Delete a job unless it is actively running. Returns `(deleted_job, is_running)`."""
+        with self._lock:
+            if self._closed:
+                return (None, False)
+            row = self._conn.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
+            if row is None:
+                return (None, False)
+            if row["status"] == "running":
+                return (None, True)
+            job = self._row_to_dict(row)
+            self._conn.execute("DELETE FROM jobs WHERE id = ?", (job_id,))
+            self._conn.commit()
+            return (job, False)
 
     def recover_pending(self) -> list[str]:
         """Re-queue any jobs that were queued or interrupted mid-run before a restart."""
@@ -512,6 +537,8 @@ class JobStore:
 
     def active_files(self) -> set[Path]:
         with self._lock:
+            if self._closed:
+                return set()
             rows = self._conn.execute(
                 "SELECT file FROM jobs WHERE status IN ('queued', 'running') AND file IS NOT NULL"
             ).fetchall()
@@ -528,6 +555,8 @@ class JobStore:
             return 0
         cutoff = (now() if current_time is None else current_time) - ttl_seconds
         with self._lock:
+            if self._closed:
+                return 0
             cursor = self._conn.execute(
                 """
                 DELETE FROM jobs
@@ -542,15 +571,42 @@ class JobStore:
         if not track_key:
             return None
         with self._lock:
+            if self._closed:
+                return None
             row = self._conn.execute(
                 "SELECT profile_json FROM track_profiles WHERE track_key = ?", (track_key,)
             ).fetchone()
             return self._loads(row["profile_json"]) if row is not None else None
 
+    def get_profiles_batch(self, track_keys: list[str]) -> dict[str, dict[str, Any]]:
+        """Fetch many cached DJ profiles in chunked SQLite `IN` queries instead of N+1 lookups."""
+        unique = [k for k in dict.fromkeys(track_keys) if k]
+        if not unique:
+            return {}
+        out: dict[str, dict[str, Any]] = {}
+        chunk_size = 450
+        with self._lock:
+            if self._closed:
+                return {}
+            for i in range(0, len(unique), chunk_size):
+                chunk = unique[i : i + chunk_size]
+                placeholders = ",".join("?" for _ in chunk)
+                rows = self._conn.execute(
+                    f"SELECT track_key, profile_json FROM track_profiles WHERE track_key IN ({placeholders})",
+                    chunk,
+                ).fetchall()
+                for row in rows:
+                    parsed = self._loads(row["profile_json"])
+                    if parsed is not None:
+                        out[str(row["track_key"])] = parsed
+        return out
+
     def set_profile(self, track_key: str, profile: dict[str, Any]) -> None:
         if not track_key or not isinstance(profile, dict):
             return
         with self._lock:
+            if self._closed:
+                return
             self._conn.execute(
                 """
                 INSERT INTO track_profiles (track_key, profile_json, updated_at)
@@ -671,7 +727,13 @@ class BridgeApp:
         with self._progress_lock:
             self._live_progress.pop(job_id, None)
 
-    def public_job(self, job: dict[str, Any]) -> dict[str, Any]:
+    def public_job(
+        self,
+        job: dict[str, Any],
+        *,
+        include_profile: bool = True,
+        profiles_map: dict[str, dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
         payload = dict(job)
         payload["download_url"] = self.signed_file_url(job["id"]) if job.get("file") else None
         # In local mode the file is already in the user's folder; the extension only reports it.
@@ -687,10 +749,13 @@ class BridgeApp:
                 payload.update(live)
         elif status in {"downloaded", "exists"}:
             payload.setdefault("progress", 100)
-        if job.get("file"):
-            profile = self.store.get_profile(str(job.get("file"))) or self.store.get_profile(
-                str(job.get("url") or "")
-            )
+        if include_profile and job.get("file"):
+            file_key = str(job.get("file"))
+            url_key = str(job.get("url") or "")
+            if profiles_map is not None:
+                profile = profiles_map.get(file_key) or (profiles_map.get(url_key) if url_key else None)
+            else:
+                profile = self.store.get_profile(file_key) or self.store.get_profile(url_key)
             if profile is not None:
                 payload["profile"] = profile
         return payload
@@ -904,7 +969,18 @@ def make_handler(app: BridgeApp) -> type[BaseHTTPRequestHandler]:
             from a page without CORS may omit it, but its response is unreadable to that page.
             """
             host = (self.headers.get("Host") or "").strip().lower()
-            hostname = host.rsplit(":", 1)[0] if not host.startswith("[") else host.split("]")[0] + "]"
+            if host.startswith("["):
+                m = re.fullmatch(r"(\[::1\])(?::(\d+))?", host)
+                if not m:
+                    return False
+                hostname = m.group(1)
+            elif ":" in host:
+                h_part, p_part = host.rsplit(":", 1)
+                if not p_part.isdigit():
+                    return False
+                hostname = h_part
+            else:
+                hostname = host
             if hostname not in LOOPBACK_HOSTS:
                 return False
             origin = (self.headers.get("Origin") or "").strip()
@@ -1114,11 +1190,27 @@ def make_handler(app: BridgeApp) -> type[BaseHTTPRequestHandler]:
                 # The list in settings shows the last 50; an export asks for more, to find the
                 # files of every track in a set.
                 try:
-                    limit = int(parse_qs(parsed.query).get("limit", ["50"])[0])
+                    limit = int(query.get("limit", ["50"])[0])
                 except ValueError:
                     limit = 50
+                include_profiles = (
+                    (query.get("include_profiles", ["1"])[0] or "1").strip().lower()
+                    not in {"0", "false", "no"}
+                )
                 recent, queued = app.store.list_with_queue_count(limit=max(1, min(limit, 1000)))
-                payload = [app.public_job(job) for job in recent]
+                profiles_map: dict[str, dict[str, Any]] | None = None
+                if include_profiles:
+                    profile_keys: list[str] = []
+                    for job in recent:
+                        if job.get("file"):
+                            profile_keys.append(str(job["file"]))
+                            if job.get("url"):
+                                profile_keys.append(str(job["url"]))
+                    profiles_map = app.store.get_profiles_batch(profile_keys)
+                payload = [
+                    app.public_job(job, include_profile=include_profiles, profiles_map=profiles_map)
+                    for job in recent
+                ]
                 self.reply(200, {"jobs": payload, "queue": queued})
                 return
 
@@ -1127,6 +1219,9 @@ def make_handler(app: BridgeApp) -> type[BaseHTTPRequestHandler]:
                 return
 
             if parsed.path == "/rekordbox/status":
+                if not app.config.local:
+                    self.reply(404, {"error": "only the local helper can access Rekordbox"})
+                    return
                 refresh = query.get("refresh", ["0"])[0] in {"1", "true", "yes"}
                 self.reply(200, rekordbox.status(app.config.download_root, refresh=refresh))
                 return
@@ -1184,6 +1279,9 @@ def make_handler(app: BridgeApp) -> type[BaseHTTPRequestHandler]:
                 return
 
             if parsed.path == "/rekordbox/match":
+                if not app.config.local:
+                    self.reply(404, {"error": "only the local helper can access Rekordbox"})
+                    return
                 body = self._read_json_body(max_bytes=MAX_MATCH_BODY_BYTES)
                 if body is None:
                     return
@@ -1196,6 +1294,9 @@ def make_handler(app: BridgeApp) -> type[BaseHTTPRequestHandler]:
                 return
 
             if parsed.path == "/rekordbox/xml":
+                if not app.config.local:
+                    self.reply(404, {"error": "only the local helper can access Rekordbox"})
+                    return
                 body = self._read_json_body(max_bytes=MAX_XML_BODY_BYTES)
                 if body is None:
                     return
@@ -1204,8 +1305,13 @@ def make_handler(app: BridgeApp) -> type[BaseHTTPRequestHandler]:
                     self.reply(400, {"error": "xml must be a non-empty string"})
                     return
                 target_path = rekordbox.default_xml_path(app.config.download_root)
+                allowed_dir = (
+                    target_path.parent
+                    if os.environ.get("DIATON_REKORDBOX_XML", "").strip()
+                    else app.config.download_root
+                )
                 try:
-                    written = rekordbox.write_xml(xml_text, target_path)
+                    written = rekordbox.write_xml(xml_text, target_path, allowed_dir=allowed_dir)
                 except ValueError as exc:
                     self.reply(400, {"error": str(exc)})
                     return
@@ -1228,17 +1334,18 @@ def make_handler(app: BridgeApp) -> type[BaseHTTPRequestHandler]:
                 cache_key = ""
                 if job_id:
                     target_file = app.file_for(job_id)
-                    cache_key = str(target_file) if target_file else ""
                 elif raw_path:
                     target_file = app.file_for_path(raw_path)
-                    if target_file is None:
-                        cand_path = Path(raw_path)
-                        if cand_path.is_file():
-                            target_file = cand_path
-                    cache_key = str(target_file) if target_file else ""
+                    if target_file is None and app.config.local:
+                        target_file = rekordbox.resolve_library_path(
+                            raw_path, app.config.download_root
+                        )
+                if target_file is not None and target_file.suffix.lower() not in decisions._MIME_BY_EXT:
+                    target_file = None
                 if target_file is None:
                     self.reply(404, {"error": "audio file not found"})
                     return
+                cache_key = str(target_file)
                 cached = app.store.get_profile(cache_key)
                 if cached is not None and not body.get("force"):
                     self.reply(200, {"profile": cached, "cached": True})
@@ -1407,7 +1514,10 @@ def make_handler(app: BridgeApp) -> type[BaseHTTPRequestHandler]:
                 self.reply(404, {"error": "not found"})
                 return
 
-            deleted = app.store.delete(match.group(1))
+            deleted, is_running = app.store.delete_if_idle(match.group(1))
+            if is_running:
+                self.reply(409, {"error": "cannot delete a running job"})
+                return
             if deleted is None:
                 self.reply(404, {"error": "unknown job"})
                 return

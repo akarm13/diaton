@@ -103,7 +103,7 @@ test('downloaded files are looked up from the local helper only, and a dead help
     };
   };
   const files = await downloadedFilesByTrack();
-  assert.match(asked, /^http:\/\/127\.0\.0\.1:8787\/jobs\?limit=1000$/);
+  assert.match(asked, /^http:\/\/127\.0\.0\.1:8787\/jobs\?limit=1000&include_profiles=0$/);
   assert.deepEqual([...files], [['aaa', '/m/a.aiff']]);
 
   globalThis.fetch = async () => {

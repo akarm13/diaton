@@ -9,7 +9,12 @@
 
 import { getTrackInfoBatch } from './metadata.ts';
 import { parseTrackId } from './uri.ts';
-import { hasActiveNegativeMiss, onCacheCleared, trackDb } from '../data/trackCache.ts';
+import {
+  hasActiveNegativeMiss,
+  onCacheCleared,
+  onTrackUpdated,
+  trackDb,
+} from '../data/trackCache.ts';
 import { getRowTrackMeta } from '../tracklist/rows.ts';
 
 const CHUNK = 100;
@@ -30,8 +35,8 @@ export const LIKED_SONGS_URI = 'spotify:collection:tracks';
 // Loaded sources kept for reuse across drawer sessions and multi-crate pools.
 const MAX_CACHED_SOURCES = 10;
 
-let cache = null; // { key, tracks }
-const sourceCache = new Map(); // uri -> tracks
+let cache: { key: string; tracks: any[] } | null = null;
+const sourceCache = new Map<string, any[]>(); // uri -> tracks
 
 function throwIfAborted(signal) {
   if (signal?.aborted) {
@@ -119,10 +124,10 @@ function normalise(item, fallbackAlbum: any = '', fallbackCover: any = '') {
  * list, not the start, for lists whose newest tracks are last.
  */
 async function paginate(fetchPage, { signal, max = Infinity, fromEnd = false }: any = {}) {
-  let all = [];
+  let all: any[] = [];
   let offset = 0;
-  let firstPage = null; // { length, head, items }
-  let known = null;
+  let firstPage: { length: number; head: Array<string | null>; items: any[] } | null = null;
+  let known: number | null = null;
   let skippedAhead = false;
 
   for (let page = 0; page < MAX_PAGES; page += 1) {
@@ -140,9 +145,10 @@ async function paginate(fetchPage, { signal, max = Infinity, fromEnd = false }: 
     if (page === 0) {
       firstPage = { length: items.length, head, items };
     } else if (
+      firstPage &&
       items.length === firstPage.length &&
       head.some(Boolean) &&
-      head.every((uri, index) => uri === firstPage.head[index])
+      head.every((uri, index) => uri === firstPage!.head[index])
     ) {
       // Underlying API ignored `offset` and returned page 0 again; stop rather than looping. If
       // that was the answer to skipping ahead, the first page is all this API will ever give.
@@ -191,7 +197,8 @@ function withTotal(tracks, items) {
 /** A playlist's tracks, whichever listing call this client has; null when it has neither. */
 async function playlistTracks(uri, options: any = {}) {
   const api = Spicetify?.Platform?.PlaylistAPI;
-  let fetchPage = null;
+  let fetchPage:
+    ((offset: number, limit: number) => Promise<{ items: any[]; totalLength: any }>) | null = null;
   if (typeof api?.getContents === 'function') {
     fetchPage = async (offset, limit) => {
       const res = await api.getContents(uri, { offset, limit });
@@ -337,7 +344,7 @@ export async function fetchTrackDetails(uris: string[], { signal }: any = {}) {
 function fromDom() {
   if (typeof document === 'undefined') return [];
   const seen = new Set();
-  const out = [];
+  const out: any[] = [];
   for (const row of document.querySelectorAll<HTMLElement>('[data-crate-uri]')) {
     const uri = row.dataset.crateUri;
     if (!uri || seen.has(uri)) continue;
@@ -369,9 +376,9 @@ function fromDom() {
 export async function loadContextTracks({ onProgress, signal }: any = {}) {
   throwIfAborted(signal);
   const pathname = Spicetify.Platform.History.location.pathname;
-  if (cache?.key === pathname) return cache.tracks;
+  if (cache && cache.key === pathname) return cache.tracks;
 
-  let tracks = [];
+  let tracks: any[] = [];
   try {
     tracks = await fromClient(pathname, { signal });
   } catch (error: any) {
@@ -480,7 +487,7 @@ async function withTrackInfo(list, { onProgress, signal }: any = {}) {
 }
 
 /** Playlists out of the rootlist tree, folders opened up, in the order the sidebar shows them. */
-function flattenRootlist(items, out = [], depth = 0) {
+function flattenRootlist(items, out: Array<{ uri: string; name: string }> = [], depth = 0) {
   if (!Array.isArray(items) || depth > 8) return out;
   for (const item of items) {
     if (Array.isArray(item?.items)) {
@@ -504,7 +511,7 @@ export async function listTrackSources({ signal }: any = {}) {
     typeof platform?.PlaylistAPI?.getContents === 'function' ||
     typeof platform?.PlaylistAPI?.getPlaylist === 'function';
 
-  const sources = [];
+  const sources: Array<{ uri: string; name: string }> = [];
   if (liked) sources.push({ uri: LIKED_SONGS_URI, name: 'Liked Songs' });
 
   let playlists = false;
@@ -545,7 +552,7 @@ export async function loadSourceTracks(
   const cached = sourceCache.get(uri);
   if (cached) return cached;
 
-  let tracks = null;
+  let tracks: any = null;
   if (uri === LIKED_SONGS_URI) {
     tracks = await likedTracks({ signal, max: cap });
   } else if (typeof uri === 'string' && uri.startsWith('spotify:playlist:')) {
@@ -582,6 +589,23 @@ export function clearContextCache({ keepSources = false }: { keepSources?: boole
   }
 }
 
+/** Update any cached track snapshots in-place when a manual Key/BPM override changes. */
+export function patchContextTrackInfo(trackId: string, record: any | null) {
+  if (!trackId) return;
+  const patchList = (tracks: any[] | null | undefined) => {
+    if (!Array.isArray(tracks)) return;
+    for (const track of tracks) {
+      if (track && track.id === trackId) {
+        track.info = record ? { ...record } : null;
+      }
+    }
+  };
+  patchList(cache?.tracks);
+  for (const tracks of sourceCache.values()) {
+    patchList(tracks);
+  }
+}
+
 function classifyPlaylistItemKind(uri: string): 'track' | 'episode' | 'local' | 'other' {
   if (uri.startsWith('spotify:track:')) return 'track';
   if (uri.startsWith('spotify:episode:')) return 'episode';
@@ -614,7 +638,8 @@ export async function loadPlaylistRawSnapshot(playlistUri, { signal }: any = {})
     throwIfAborted(signal);
   }
 
-  let fetchPage = null;
+  let fetchPage:
+    ((offset: number, limit: number) => Promise<{ items: any[]; totalLength: any }>) | null = null;
   if (hasGetContents) {
     fetchPage = async (offset, limit) => {
       const res = await api.getContents(playlistUri, { offset, limit });
@@ -677,8 +702,8 @@ export async function loadPlaylistRawSnapshot(playlistUri, { signal }: any = {})
 
   const totalLength = Math.max(
     rawItems.total,
-    Number.isFinite(reportedTotal) ? reportedTotal : 0,
-    Number.isFinite(meta?.totalLength) ? meta.totalLength : 0,
+    Number.isFinite(reportedTotal) ? Number(reportedTotal) : 0,
+    Number.isFinite(meta?.totalLength) ? Number(meta.totalLength) : 0,
   );
   const isCollaborative = Boolean(
     meta?.collaborative ||
@@ -711,3 +736,4 @@ export async function loadPlaylistRawSnapshot(playlistUri, { signal }: any = {})
 }
 
 onCacheCleared(() => clearContextCache());
+onTrackUpdated((id, record) => patchContextTrackInfo(id, record));

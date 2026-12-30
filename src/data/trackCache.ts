@@ -90,6 +90,7 @@ let maxMemoryEntries = MAX_MEMORY_ENTRIES;
 const memoryMap = new Map();
 const negativeMap = new Map();
 const cacheClearHooks = new Set<() => void>();
+const trackUpdateHooks = new Set<(id: string, record: any | null) => void>();
 
 function touchLru(map, key, value) {
   if (map.has(key)) map.delete(key);
@@ -132,7 +133,7 @@ export function setMemoryCacheLimit(limit) {
 }
 
 export function setNegativeMiss(id, entry: any = {}) {
-  if (!id) return;
+  if (!id) return undefined;
   const record = {
     v: CACHE_SCHEMA_VERSION,
     source: 'none',
@@ -209,6 +210,21 @@ export function onCacheCleared(fn) {
   return () => cacheClearHooks.delete(fn);
 }
 
+export function onTrackUpdated(fn: (id: string, record: any | null) => void) {
+  if (typeof fn === 'function') trackUpdateHooks.add(fn);
+  return () => trackUpdateHooks.delete(fn);
+}
+
+function notifyTrackUpdated(id: string, record: any | null) {
+  for (const hook of trackUpdateHooks) {
+    try {
+      hook(id, record);
+    } catch (error) {
+      console.warn('Diaton: track update hook failed', error);
+    }
+  }
+}
+
 // --- Resilient IndexedDB wrapper ---
 
 function openDatabase(name, version, onUpgrade?) {
@@ -253,8 +269,8 @@ async function ensureDb() {
 }
 
 export const idb = {
-  db: null,
-  initPromise: null,
+  db: null as IDBDatabase | null,
+  initPromise: null as Promise<void> | null,
   reset: () => {
     try {
       idb.db?.close?.();
@@ -312,8 +328,9 @@ export const idb = {
         const store = transaction.objectStore(TRACKS_STORE);
         const request = store.clear();
         request.onsuccess = () => resolve();
-        request.onerror = (e) => reject(e?.target?.error || e);
-        transaction.onabort = (e) => reject(e?.target?.error || new Error('IDB clear aborted'));
+        request.onerror = (e: any) => reject(e?.target?.error || e);
+        transaction.onabort = (e: any) =>
+          reject(e?.target?.error || new Error('IDB clear aborted'));
       });
     } catch (error) {
       console.warn('Diaton: IndexedDB clear failed', error);
@@ -346,7 +363,7 @@ export const idb = {
       return await new Promise((resolve) => {
         const transaction = db.transaction([TRACKS_STORE], 'readonly');
         const store = transaction.objectStore(TRACKS_STORE);
-        const results = [];
+        const results: Array<{ id: any; val: any }> = [];
         let completed = 0;
         let settled = false;
 
@@ -449,24 +466,14 @@ export const idb = {
     const db = await ensureDb();
     if (!db || !db.objectStoreNames.contains(TRACKS_STORE)) return 0;
     try {
-      const records: any[] = await new Promise((resolve) => {
-        const transaction = db.transaction([TRACKS_STORE], 'readonly');
-        const store = transaction.objectStore(TRACKS_STORE);
-        if (typeof store.getAll !== 'function') {
-          resolve([]);
-          return;
-        }
-        const request = store.getAll();
-        request.onsuccess = () => resolve(request.result || []);
-        request.onerror = () => resolve([]);
-        transaction.onabort = () => resolve([]);
-      });
       const now = Date.now();
       let loaded = 0;
-      for (const item of records) {
+      const scanCap = Math.max(maxMemoryEntries * 2, 100);
+
+      const ingestItem = (item: any) => {
         const id = item?.id;
         const val = item?.val;
-        if (!id || !val || typeof val !== 'object') continue;
+        if (!id || !val || typeof val !== 'object') return;
         if (isNegativeMiss(val)) {
           if (
             !isNegativeExpired(val, now) &&
@@ -476,14 +483,55 @@ export const idb = {
           ) {
             touchLru(negativeMap, id, val);
           }
-          continue;
+          return;
         }
         if (memoryMap.size < maxMemoryEntries && !memoryMap.has(id)) {
           negativeMap.delete(id);
           touchLru(memoryMap, id, val);
           loaded += 1;
         }
-      }
+      };
+
+      await new Promise<void>((resolve) => {
+        const transaction = db.transaction([TRACKS_STORE], 'readonly');
+        const store = transaction.objectStore(TRACKS_STORE);
+        if (typeof store.openCursor === 'function') {
+          let visited = 0;
+          const request = store.openCursor();
+          request.onsuccess = () => {
+            const cursor = request.result;
+            if (!cursor || memoryMap.size >= maxMemoryEntries || visited >= scanCap) {
+              resolve();
+              return;
+            }
+            visited += 1;
+            ingestItem(cursor.value);
+            if (memoryMap.size >= maxMemoryEntries || visited >= scanCap) {
+              resolve();
+              return;
+            }
+            cursor.continue();
+          };
+          request.onerror = () => resolve();
+          transaction.onabort = () => resolve();
+          return;
+        }
+        if (typeof store.getAll !== 'function') {
+          resolve();
+          return;
+        }
+        const request = store.getAll(undefined, scanCap);
+        request.onsuccess = () => {
+          const records = request.result || [];
+          for (const item of records) {
+            if (memoryMap.size >= maxMemoryEntries) break;
+            ingestItem(item);
+          }
+          resolve();
+        };
+        request.onerror = () => resolve();
+        transaction.onabort = () => resolve();
+      });
       return loaded;
     } catch (error) {
       console.warn('Diaton: IndexedDB preload failed', error);
@@ -514,9 +562,9 @@ export async function migrateLegacyIdb() {
     }
   }
 
-  let legacyDb = null;
+  let legacyDb: IDBDatabase | null = null;
   try {
-    legacyDb = await openDatabase(LEGACY_DB_NAME, undefined);
+    legacyDb = (await openDatabase(LEGACY_DB_NAME, undefined)) as IDBDatabase;
     if (!legacyDb.objectStoreNames.contains(TRACKS_STORE)) {
       legacyDb.close();
       legacyDb = null;
@@ -529,12 +577,13 @@ export async function migrateLegacyIdb() {
       return 0;
     }
 
+    const dbHandle = legacyDb;
     const records: any[] = await new Promise((resolve, reject) => {
-      const tx = legacyDb.transaction([TRACKS_STORE], 'readonly');
+      const tx = dbHandle.transaction([TRACKS_STORE], 'readonly');
       const store = tx.objectStore(TRACKS_STORE);
       const req = store.getAll();
       req.onsuccess = () => resolve(req.result || []);
-      req.onerror = (e) => reject(e?.target?.error || e);
+      req.onerror = (e: any) => reject(e?.target?.error || e);
     });
 
     const itemsToCopy = records
@@ -632,7 +681,7 @@ export function cleanupOldStorage() {
 
   if (!storage || !Number.isFinite(storage.length)) return;
 
-  const keysToRemove = [];
+  const keysToRemove: string[] = [];
   for (let i = 0; i < storage.length; i += 1) {
     const key = storage.key(i);
     if (typeof key === 'string' && key.startsWith('djinfo-') && key !== 'dj-info-tracks') {
@@ -752,6 +801,7 @@ export async function setTrackManualOverride(
   clearNegativeMiss(id);
   trackDb[id] = next;
   await idb.setMany([{ id, val: next }]);
+  notifyTrackUpdated(id, next);
   return next;
 }
 
@@ -790,6 +840,7 @@ export async function clearTrackManualOverride(id: string) {
   if (!hasKey && !hasTempo) {
     delete trackDb[id];
     await idb.deleteMany([id]);
+    notifyTrackUpdated(id, null);
     return null;
   }
 
@@ -801,5 +852,6 @@ export async function clearTrackManualOverride(id: string) {
   }
   trackDb[id] = restored;
   await idb.setMany([{ id, val: restored }]);
+  notifyTrackUpdated(id, restored);
   return restored;
 }

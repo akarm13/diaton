@@ -274,16 +274,25 @@ export function checkReorderEligibility({
   return { ok: true, reason: null };
 }
 
+const activeReorderUris = new Set<string>();
+
 /**
- * Read the newest undoable (`'applied'` or `'interrupted'`) reorder journal entry for a playlist.
+ * Read the newest undoable (`'applied'`, `'interrupted'`, or crashed `'in-progress'`) reorder
+ * journal entry for a playlist.
  */
 export async function getLatestReorderEntry(playlistUri: string) {
   if (!playlistUri) return null;
   const record: any = await idb.getMeta(historyKey(playlistUri));
   const entries = Array.isArray(record?.entries) ? record.entries : [];
-  return (
-    entries.find((entry) => entry?.status === 'applied' || entry?.status === 'interrupted') ?? null
-  );
+  const found =
+    entries.find(
+      (entry) =>
+        entry?.status === 'applied' ||
+        entry?.status === 'interrupted' ||
+        (entry?.status === 'in-progress' && !activeReorderUris.has(playlistUri)),
+    ) ?? null;
+  if (!found) return null;
+  return found.status === 'in-progress' ? { ...found, status: 'interrupted' } : found;
 }
 
 async function updateJournalEntry(
@@ -516,38 +525,43 @@ export async function reorderPlaylistInPlace(
   const existing: any = await idb.getMeta(key);
   const prevEntries = Array.isArray(existing?.entries) ? existing.entries : [];
   const nextEntries = [entry, ...prevEntries].slice(0, MAX_HISTORY_ENTRIES);
-  const persisted = await idb.setMeta(key, { entries: nextEntries });
-  if (!persisted) {
-    throw new Error('Failed to persist reorder undo journal');
-  }
-
+  activeReorderUris.add(playlistUri);
   try {
-    const { movesExecuted, finalSnapshotId } = await executeMoves(
-      playlistId,
-      moves,
-      snapshot.snapshotId ?? null,
-      { moveTransport, onProgress, signal, initialUids: currentUids },
-    );
-    await updateJournalEntry(playlistUri, entry.id, {
-      status: 'applied',
-      finalSnapshotId,
-    });
-    clearContextCache();
-    return {
-      status: 'applied',
-      entryId: entry.id,
-      movesExecuted,
-      totalMoves: moves.length,
-      finalSnapshotId,
-    };
-  } catch (err) {
-    try {
-      await updateJournalEntry(playlistUri, entry.id, { status: 'interrupted' });
-    } catch {
-      // Preserve the original failure when best-effort journal update fails.
+    const persisted = await idb.setMeta(key, { entries: nextEntries });
+    if (!persisted) {
+      throw new Error('Failed to persist reorder undo journal');
     }
-    clearContextCache();
-    throw err;
+
+    try {
+      const { movesExecuted, finalSnapshotId } = await executeMoves(
+        playlistId,
+        moves,
+        snapshot.snapshotId ?? null,
+        { moveTransport, onProgress, signal, initialUids: currentUids },
+      );
+      await updateJournalEntry(playlistUri, entry.id, {
+        status: 'applied',
+        finalSnapshotId,
+      });
+      clearContextCache();
+      return {
+        status: 'applied',
+        entryId: entry.id,
+        movesExecuted,
+        totalMoves: moves.length,
+        finalSnapshotId,
+      };
+    } catch (err) {
+      try {
+        await updateJournalEntry(playlistUri, entry.id, { status: 'interrupted' });
+      } catch {
+        // Preserve the original failure when best-effort journal update fails.
+      }
+      clearContextCache();
+      throw err;
+    }
+  } finally {
+    activeReorderUris.delete(playlistUri);
   }
 }
 

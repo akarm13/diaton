@@ -321,6 +321,7 @@ export function describeCamelot(code) {
   if (!normalized) return null;
   const parsed = keyFromCamelot(normalized);
   const compatible = compatibleKeys(normalized);
+  if (!parsed || !compatible) return null;
   return {
     code: normalized,
     tonic: tonicName(normalized),

@@ -89,7 +89,15 @@ function saveDrawerWidth(width: number) {
  * content, or to the drawer itself when that control is gone, never out to the page behind.
  */
 
-let active = null;
+let active: {
+  root: HTMLElement;
+  controller: AbortController;
+  onClose?: () => void;
+  removeEscape?: () => void;
+  cleanupResizeDrag?: () => void;
+  onResize?: () => void;
+  previousFocus: Element | null;
+} | null = null;
 
 function appendContent(container, content) {
   container.textContent = '';
@@ -172,7 +180,7 @@ export function closeDrawer() {
 
   if (current.previousFocus && current.previousFocus.isConnected) {
     try {
-      current.previousFocus.focus();
+      (current.previousFocus as HTMLElement).focus?.();
     } catch {
       // Ignore focus restoration errors.
     }

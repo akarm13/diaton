@@ -28,7 +28,7 @@ export const HELPER_RESTART_COMMAND = 'diaton-helper restart';
  * release that changes the helper in a way the extension depends on; it can never be newer than
  * `VERSION`, since that is the helper the commands above install.
  */
-export const MIN_HELPER_VERSION = '2.3.0';
+export const MIN_HELPER_VERSION = '2.3.2';
 export const UV_INSTALL_URL = 'https://docs.astral.sh/uv/getting-started/installation/';
 export const FFMPEG_URL = 'https://ffmpeg.org/download.html';
 
@@ -280,7 +280,7 @@ async function fetchJob(id, { signal }: any = {}) {
   const { signal: reqSignal, cleanup } = buildRequestSignal(signal, REQUEST_TIMEOUT_MS);
   try {
     const response = await fetch(`${helperEndpoint()}/jobs/${encodeURIComponent(id)}`, {
-      headers: headers(),
+      headers: headers({ json: false }),
       signal: reqSignal,
     });
     const payload =
@@ -326,9 +326,9 @@ export async function waitForJob(
   const steadyPollMs = pollIntervalMs ?? (local ? LOCAL_POLL_INTERVAL_MS : POLL_INTERVAL_MS);
   let polls = 0;
   let progressAt = started;
-  let lastStamp = null;
-  let lastStatus = null;
-  let lastUpdateSig = null;
+  let lastStamp: string | null = null;
+  let lastStatus: string | null = null;
+  let lastUpdateSig: string | null = null;
   let consecutiveErrors = 0;
 
   while (true) {
@@ -384,7 +384,7 @@ export async function retryJob(id, { signal }: any = {}) {
   try {
     const response = await fetch(`${helperEndpoint()}/jobs/${encodeURIComponent(id)}/retry`, {
       method: 'POST',
-      headers: headers(),
+      headers: headers({ json: false }),
       signal: reqSignal,
     });
     const payload =
@@ -407,7 +407,7 @@ export async function deleteJob(id, { deleteFile = false, signal }: any = {}) {
   try {
     const response = await fetch(`${helperEndpoint()}/jobs/${encodeURIComponent(id)}${query}`, {
       method: 'DELETE',
-      headers: headers(),
+      headers: headers({ json: false }),
       signal: reqSignal,
     });
     const payload =
@@ -496,12 +496,16 @@ export function fileNameFor(job) {
 }
 
 /** Recent jobs, newest first, for the downloads list in settings. */
-export async function listJobs({ signal, limit }: any = {}) {
+export async function listJobs({ signal, limit, includeProfiles = true }: any = {}) {
   const { signal: reqSignal, cleanup } = buildRequestSignal(signal, REQUEST_TIMEOUT_MS);
   try {
-    const query = limit ? `jobs?limit=${encodeURIComponent(limit)}` : '';
-    const response = await fetch(`${helperEndpoint()}/${query}`, {
-      headers: headers(),
+    const params = new URLSearchParams();
+    if (limit) params.set('limit', String(limit));
+    if (includeProfiles === false) params.set('include_profiles', '0');
+    const qs = params.toString();
+    const path = qs ? `jobs?${qs}` : '';
+    const response = await fetch(`${helperEndpoint()}/${path}`, {
+      headers: headers({ json: false }),
       signal: reqSignal,
     });
     if (!response.ok || typeof response.json !== 'function') {
@@ -517,27 +521,41 @@ export async function listJobs({ signal, limit }: any = {}) {
 const FINISHED_STATUSES = new Set(['downloaded', 'exists']);
 
 /**
- * Where the local helper saved each downloaded track, as `track id -> absolute path`, for exports
- * that can point at real files. Empty with a remote bridge (its paths are on another machine) and
- * whenever the helper cannot be reached: an export still works without it, it just links nothing.
+ * Where the local helper saved each downloaded track, along with any cached DJ profiles, as
+ * `{ files: Map<id, path>, profiles: Map<id, profile> }`.
  */
-export async function downloadedFilesByTrack({ signal }: any = {}) {
+export async function downloadedTrackData({ signal, includeProfiles = true }: any = {}) {
   const files = new Map<string, string>();
-  if (!isLocalHelper()) return files;
+  const profiles = new Map<string, any>();
+  if (!isLocalHelper()) return { files, profiles };
 
-  let jobs = [];
+  let jobs: any[] = [];
   try {
-    jobs = await listJobs({ signal, limit: 1000 });
+    jobs = await listJobs({ signal, limit: 1000, includeProfiles });
   } catch {
-    return files;
+    return { files, profiles };
   }
 
   // Newest first, so the first file seen for a track is the latest download of it.
   for (const job of jobs) {
     if (!job?.saved_locally || !job.file || !FINISHED_STATUSES.has(job.status)) continue;
     const id = /\/track\/([A-Za-z0-9]+)/.exec(String(job.url || ''))?.[1];
-    if (id && !files.has(id)) files.set(id, String(job.file));
+    if (!id) continue;
+    if (!files.has(id)) files.set(id, String(job.file));
+    if (includeProfiles && job.profile && typeof job.profile === 'object' && !profiles.has(id)) {
+      profiles.set(id, job.profile);
+    }
   }
+  return { files, profiles };
+}
+
+/**
+ * Where the local helper saved each downloaded track, as `track id -> absolute path`, for exports
+ * that can point at real files. Empty with a remote bridge (its paths are on another machine) and
+ * whenever the helper cannot be reached: an export still works without it, it just links nothing.
+ */
+export async function downloadedFilesByTrack({ signal }: any = {}) {
+  const { files } = await downloadedTrackData({ signal, includeProfiles: false });
   return files;
 }
 
@@ -607,7 +625,8 @@ export async function helperStatus({
     },
   ];
   const version = reachable ? helperVersionState(payload.version) : null;
-  if (reachable) lastHelper = { version: version.installed, kind: local ? 'helper' : 'bridge' };
+  if (reachable && version)
+    lastHelper = { version: version.installed, kind: local ? 'helper' : 'bridge' };
   if (version && !version.ok) {
     // Advisory: it is shown as something to do, and never stops a download.
     steps.push({
@@ -661,7 +680,7 @@ export async function startTidalLogin({ signal }: any = {}) {
   try {
     const response = await fetch(`${helperEndpoint()}/auth/login`, {
       method: 'POST',
-      headers: headers(),
+      headers: headers({ json: false }),
       signal: reqSignal,
     });
     const payload =
@@ -679,7 +698,7 @@ export async function revealJob(id, { signal }: any = {}) {
   try {
     const response = await fetch(`${helperEndpoint()}/jobs/${encodeURIComponent(id)}/reveal`, {
       method: 'POST',
-      headers: headers(),
+      headers: headers({ json: false }),
       signal: reqSignal,
     });
     return response.ok;

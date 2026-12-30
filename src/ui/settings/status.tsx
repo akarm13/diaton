@@ -19,7 +19,7 @@ const HEALTH_MARKS: Record<HealthLine['level'], string> = {
 const HEALTH_REFRESH_MS = 1000;
 
 export function readHealthSnapshot(columnOff = !CONFIG.playlist) {
-  let rows = [];
+  let rows: HTMLElement[] = [];
   try {
     rows = GridCoordinator.getAllTrackRows();
   } catch {}

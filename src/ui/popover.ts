@@ -43,13 +43,13 @@ const CLOSE_DELAY_MS = 220;
 const FOCUSABLE_SELECTOR =
   'button:not([disabled]), select:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
-let popover = null;
-let activeChip = null;
-let closeTimer = null;
+let popover: HTMLDivElement | null = null;
+let activeChip: HTMLElement | null = null;
+let closeTimer: ReturnType<typeof setTimeout> | null = null;
 let stopAutoUpdate: (() => void) | null = null;
 let removeEscape: (() => void) | null = null;
-let compareController = null;
-let listenerController = null;
+let compareController: AbortController | null = null;
+let listenerController: AbortController | null = null;
 let restoringFocus = false;
 let isEditing = false;
 
@@ -157,7 +157,7 @@ function keyboard(code) {
     role: 'img',
     'aria-label': `Scale on a keyboard: ${scaleNotes(code).join(', ')}`,
   });
-  const marks = [];
+  const marks: SVGElement[] = [];
   const mark = (cx, cy, pc, isBlack = false) => {
     const isTonic = pc === tonic;
     const dotClass = isTonic
@@ -377,7 +377,9 @@ function buildOverrideEditor(trackId, record, initialCamelot, initialTempo, onAp
 }
 
 function renderKeylessEditor(meta) {
-  popover.textContent = '';
+  const pop = popover;
+  if (!pop) return;
+  pop.textContent = '';
   setEditingMode(true);
   const trackId = parseTrackId(meta.uri);
   const record = recordFor(meta.uri);
@@ -395,10 +397,10 @@ function renderKeylessEditor(meta) {
     ),
   );
   head.appendChild(heading);
-  popover.appendChild(head);
+  pop.appendChild(head);
 
   if (trackId) {
-    popover.appendChild(
+    pop.appendChild(
       buildOverrideEditor(trackId, record, '', storedTempo, () => {
         const updated = trackDb[trackId];
         const nextCode = updated ? camelotFromKey(updated.key, updated.mode) : null;
@@ -421,7 +423,9 @@ function renderKeylessEditor(meta) {
 }
 
 function render(info, meta) {
-  popover.textContent = '';
+  const pop = popover;
+  if (!pop) return;
+  pop.textContent = '';
   setEditingMode(false);
   const trackId = parseTrackId(meta.uri);
   const record = recordFor(meta.uri);
@@ -491,8 +495,8 @@ function render(info, meta) {
     });
     head.appendChild(editBtn);
   }
-  popover.appendChild(head);
-  if (editorSlot) popover.appendChild(editorSlot);
+  pop.appendChild(head);
+  if (editorSlot) pop.appendChild(editorSlot);
 
   // The scale: a keyboard, the spelled notes aligned in 7 columns, and copy.
   const scale = el('div', 'crate-popover__scale');
@@ -516,19 +520,21 @@ function render(info, meta) {
     }),
   );
   scale.append(keyboard(info.code), notesLine);
-  popover.appendChild(scale);
+  pop.appendChild(scale);
 
   // What it mixes with, named by the move rather than left as bare codes.
   const neighbours = compatibleKeys(info.code);
-  popover.appendChild(el('div', 'crate-popover__section', 'Mixes with'));
-  const moves = el('div', 'crate-popover__moves');
-  moves.append(
-    moveButton(neighbours.adjacent[0], '−1', validTempo),
-    moveButton(neighbours.adjacent[1], '+1', validTempo),
-    moveButton(neighbours.relative, 'relative', validTempo),
-    moveButton(neighbours.energy, '+2 energy', validTempo),
-  );
-  popover.appendChild(moves);
+  if (neighbours) {
+    pop.appendChild(el('div', 'crate-popover__section', 'Mixes with'));
+    const moves = el('div', 'crate-popover__moves');
+    moves.append(
+      moveButton(neighbours.adjacent[0], '−1', validTempo),
+      moveButton(neighbours.adjacent[1], '+1', validTempo),
+      moveButton(neighbours.relative, 'relative', validTempo),
+      moveButton(neighbours.energy, '+2 energy', validTempo),
+    );
+    pop.appendChild(moves);
+  }
 
   // One primary action, one secondary.
   const actions = el('div', 'crate-popover__actions');
@@ -557,12 +563,12 @@ function render(info, meta) {
     });
     actions.appendChild(buildBtn);
   }
-  popover.appendChild(actions);
+  pop.appendChild(actions);
 
   // Honesty note (DESIGN.md): quiet, and specific about this track where the record allows it.
   const note = el('div', 'crate-popover__note');
   fillNote(note, record, meta.source);
-  popover.appendChild(note);
+  pop.appendChild(note);
 
   // Lazy single-track check, only for a record whose mixing data may never have been asked for.
   // The reading is written back to the record, so the note is rebuilt from that and not from the
@@ -657,7 +663,10 @@ function open(chip) {
   const isEditableKeyless = !info && chip.dataset?.crateEditable === 'true' && Boolean(trackId);
   if (!info && !isEditableKeyless) return;
 
-  clearTimeout(closeTimer);
+  if (closeTimer !== null) {
+    clearTimeout(closeTimer);
+    closeTimer = null;
+  }
   if (stopAutoUpdate) {
     stopAutoUpdate();
     stopAutoUpdate = null;
@@ -667,7 +676,7 @@ function open(chip) {
     compareController = null;
   }
 
-  if (!popover) build();
+  const pop = popover ?? build();
   if (activeChip && activeChip !== chip) {
     activeChip.removeAttribute('aria-controls');
     activeChip.removeAttribute('aria-expanded');
@@ -683,10 +692,10 @@ function open(chip) {
   } else {
     renderKeylessEditor(meta);
   }
-  if (typeof getComputedStyle === 'function' && popover.style) {
-    popover.style.visibility = 'hidden';
+  if (typeof getComputedStyle === 'function' && pop.style) {
+    pop.style.visibility = 'hidden';
   }
-  popover.hidden = false;
+  pop.hidden = false;
   removeEscape?.();
   removeEscape = pushEscapeHandler(ESCAPE_PRIORITY.POPOVER, () => {
     if (!activeChip || !popover || popover.hidden) return false;
@@ -694,7 +703,7 @@ function open(chip) {
     return true;
   });
   if (typeof getComputedStyle === 'function' && typeof ResizeObserver === 'function') {
-    stopAutoUpdate = autoUpdate(chip, popover, () => position());
+    stopAutoUpdate = autoUpdate(chip, pop, () => position());
   } else {
     position();
   }
@@ -703,7 +712,10 @@ function open(chip) {
 }
 
 function close({ restoreFocus = false }: any = {}) {
-  clearTimeout(closeTimer);
+  if (closeTimer !== null) {
+    clearTimeout(closeTimer);
+    closeTimer = null;
+  }
   closeActiveDropdown();
   removeEscape?.();
   removeEscape = null;
@@ -739,12 +751,18 @@ function close({ restoreFocus = false }: any = {}) {
 }
 
 function scheduleClose() {
-  clearTimeout(closeTimer);
-  closeTimer = setTimeout(() => close(), CLOSE_DELAY_MS);
+  if (closeTimer !== null) clearTimeout(closeTimer);
+  closeTimer = setTimeout(() => {
+    closeTimer = null;
+    close();
+  }, CLOSE_DELAY_MS);
 }
 
 function keepOpen() {
-  clearTimeout(closeTimer);
+  if (closeTimer !== null) {
+    clearTimeout(closeTimer);
+    closeTimer = null;
+  }
 }
 
 function chipFromEvent(event) {

@@ -88,7 +88,7 @@ export function formatBpmSpan(ordered) {
 }
 
 export function activeOptionSummary(state) {
-  const parts = [];
+  const parts: string[] = [];
   if (state.harmonicStyle === 'dynamic') parts.push('Dynamic');
   else if (state.harmonicStyle === 'tempo-first') parts.push('Tempo-first');
   if (state.targetMinutes != null) parts.push(`${state.targetMinutes}m`);
@@ -129,7 +129,7 @@ export function createPlannerSession(
   let pinnedEnd = null;
   const locked = new Set<string>();
   let manual = false;
-  let order = [];
+  let order: any[] = [];
   let subsetExcludedCount = 0;
   let overBudgetFloor = false;
   let state;
@@ -184,7 +184,7 @@ export function createPlannerSession(
   const excludable = (analysis) => {
     const targets =
       analysis.outlierIndices.length > 0 ? analysis.outlierIndices : analysis.roughIndices;
-    const uris = [];
+    const uris: string[] = [];
     for (const index of targets) {
       const uri = order[index]?.uri;
       if (!uri || isHeld(uri)) continue;
@@ -223,7 +223,7 @@ export function createPlannerSession(
   };
 
   const freePositions = () => {
-    const positions = [];
+    const positions: number[] = [];
     order.forEach((track, index) => {
       if (!isHeld(track.uri)) positions.push(index);
     });

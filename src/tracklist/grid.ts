@@ -622,6 +622,7 @@ function fitGridsNow() {
         return;
       }
 
+      if (!endCell) return;
       const rank = (endCell.textContent?.length ?? 0) + endCell.childElementCount * 10;
       if (rank > group.widestRowRank) {
         group.widestRowRank = rank;

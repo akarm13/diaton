@@ -9,9 +9,13 @@ optical-centering primitives.
 from __future__ import annotations
 
 import io
+import ipaddress
 import math
 import os
 import re
+import socket
+import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any
@@ -191,18 +195,77 @@ def rounded_mask(size: tuple[int, int], radius: int) -> Any:
     return mask
 
 
+_ALLOWED_COVER_HOSTS = frozenset({"i.scdn.co", "mosaic.scdn.co", "resources.tidal.com"})
+_ALLOWED_COVER_SUFFIXES = (".spotifycdn.com",)
+_SPOTIFY_IMAGE_HASH_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}\Z")
+
+
+def _is_allowed_cover_url(url: str) -> bool:
+    """Allow only HTTPS cover URLs hosted on Spotify or Tidal image CDNs."""
+    try:
+        parsed = urllib.parse.urlparse(url)
+    except ValueError:
+        return False
+    if parsed.scheme.lower() != "https":
+        return False
+    if parsed.username is not None or parsed.password is not None:
+        return False
+    if parsed.port not in (None, 443):
+        return False
+    host = (parsed.hostname or "").lower().rstrip(".")
+    if not host:
+        return False
+    if host in _ALLOWED_COVER_HOSTS:
+        return True
+    return any(host.endswith(suffix) and len(host) > len(suffix) for suffix in _ALLOWED_COVER_SUFFIXES)
+
+
+def _host_resolves_to_public_ips(host: str) -> bool:
+    try:
+        infos = socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
+    except OSError:
+        return False
+    if not infos:
+        return False
+    for _, _, _, _, sockaddr in infos:
+        try:
+            ip = ipaddress.ip_address(sockaddr[0])
+        except ValueError:
+            return False
+        if not ip.is_global:
+            return False
+    return True
+
+
+class _SafeCoverRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> Any:
+        resolved = urllib.parse.urljoin(req.full_url, newurl)
+        if not _is_allowed_cover_url(resolved):
+            raise urllib.error.URLError(f"blocked cover redirect to untrusted host: {resolved}")
+        host = (urllib.parse.urlparse(resolved).hostname or "").lower().rstrip(".")
+        if not _host_resolves_to_public_ips(host):
+            raise urllib.error.URLError(f"blocked cover redirect to non-public IP: {host}")
+        return super().redirect_request(req, fp, code, msg, headers, resolved)
+
+
 def fetch_cover_image(url: str) -> Any | None:
     from PIL import Image  # type: ignore[import-not-found]
 
     u = str(url or "").strip()
     if u.startswith("spotify:image:"):
         h = u[len("spotify:image:") :].strip()
-        u = f"https://i.scdn.co/image/{h}" if h else ""
-    if not u.startswith(("https://", "http://")):
+        if not _SPOTIFY_IMAGE_HASH_RE.match(h):
+            return None
+        u = f"https://i.scdn.co/image/{h}"
+    if not _is_allowed_cover_url(u):
+        return None
+    host = (urllib.parse.urlparse(u).hostname or "").lower().rstrip(".")
+    if not _host_resolves_to_public_ips(host):
         return None
     try:
+        opener = urllib.request.build_opener(_SafeCoverRedirectHandler)
         req = urllib.request.Request(u, headers={"User-Agent": "Diaton/2.1"})
-        with urllib.request.urlopen(req, timeout=5) as resp:
+        with opener.open(req, timeout=5) as resp:
             raw = resp.read(5 * 1024 * 1024)
         return Image.open(io.BytesIO(raw)).convert("RGBA")
     except Exception:

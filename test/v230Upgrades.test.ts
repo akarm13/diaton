@@ -220,7 +220,7 @@ test('Set Builder and Set Planner render 36x36 cover art, On disk badges, Downlo
         status: 200,
         json: async () => ({
           ok: true,
-          version: '2.3.0',
+          version: '2.3.2',
           tiddl_available: true,
           ffmpeg_available: true,
           rekordbox_available: true,
