@@ -19,7 +19,10 @@ const out = join(root, 'img');
 
 const SCENES = [
   // scene, file, width and height in CSS px, device scale
-  ['preview', 'preview.png', 1000, 1000, 1],
+  ['preview', 'preview.png', 1000, 1000, 0.6],
+  ['sleeve', 'marketplace-cover.png', 800, 344, 1.5],
+  ['market-radio', 'marketplace-radio.png', 800, 479, 2],
+  ['market-plan', 'marketplace-plan.png', 800, 344, 2],
   ['icon', 'icon.png', 512, 512, 1],
   ['social', 'social.png', 800, 400, 3.2],
   ['popover', 'popover.png', 1440, 900, 2],
@@ -34,6 +37,7 @@ const SCENES = [
 function findChrome() {
   const candidates = [
     process.env.CHROME,
+    'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
     '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
     '/Applications/Chromium.app/Contents/MacOS/Chromium',
     '/usr/bin/google-chrome',
@@ -62,7 +66,12 @@ mkdirSync(out, { recursive: true });
 const chrome = findChrome();
 const page = pathToFileURL(join(here, 'index.html')).href;
 
+const selected = new Set(process.argv.slice(2));
+for (const name of selected) {
+  if (!SCENES.some(([scene]) => scene === name)) throw new Error(`Unknown scene: ${name}`);
+}
 for (const [scene, file, width, height, scale] of SCENES) {
+  if (selected.size && !selected.has(scene)) continue;
   const target = join(out, file);
   rmSync(target, { force: true });
   for (let attempt = 0; attempt < 2; attempt += 1) {

@@ -2,7 +2,7 @@
  * Renders one showcase scene, chosen by the URL hash, out of Diaton's real components: the cells,
  * chips, popover, set-builder drawer and player capsule are the shipping code, fed demo data.
  */
-import './stub.ts';
+import { demoArtDataUri } from './stub.ts';
 import { PLAYLIST, TRACKS, uriOf } from './demo.ts';
 import { initStyles } from '../src/ui/styles.ts';
 import { renderCell } from '../src/tracklist/column.ts';
@@ -10,10 +10,10 @@ import { initKeyPopover } from '../src/ui/popover.ts';
 import { setFilter } from '../src/tracklist/filter.ts';
 import { openTransitionRadio } from '../src/transition/radio.tsx';
 import { openSetBuilder } from '../src/setbuilder/builder.tsx';
+import { openSetPlanner } from '../src/setbuilder/setlist.tsx';
 import { mountNowPlaying, updateNowPlayingWidget } from '../src/player/nowPlaying.ts';
-import { createChip } from '../src/ui/chip.ts';
+import { sleeve } from './sleeve.ts';
 import { CACHE_SCHEMA_VERSION, trackDb } from '../src/data/trackCache.ts';
-import { camelotFromKey, keyName } from '../src/music/theory.ts';
 import { MARK_SVG } from '../src/ui/icon.ts';
 import { SettingsDialog, openSettings } from '../src/ui/settings.tsx';
 import { VERSION } from '../src/version.ts';
@@ -79,7 +79,10 @@ function tracklist() {
 
     const title = h('div', 'sc-track');
     const thumb = h('div', 'sc-thumb');
-    thumb.style.background = art(track.art);
+    thumb.style.background =
+      document.body.dataset.scene === 'market-radio'
+        ? `center / cover url("${demoArtDataUri(track.art, index)}")`
+        : art(track.art);
     const text = h('div', 'sc-track__text');
     text.append(
       h('span', 'sc-track__title', track.title),
@@ -154,31 +157,6 @@ function markNode(className: string) {
   const node = h('div', className);
   node.innerHTML = MARK_SVG;
   return node;
-}
-
-function chipStack() {
-  const stack = h('div', 'sc-preview__stack');
-  for (const index of [0, 1, 2, 6]) {
-    const track = TRACKS[index];
-    const code = camelotFromKey(track.key, track.mode);
-    const line = h('div', 'sc-preview__line');
-    line.append(
-      createChip(code, `${keyName(track.key, track.mode)} (${code})`),
-      h('span', 'sc-preview__bpm', `${track.tempo} BPM`),
-    );
-    stack.appendChild(line);
-  }
-  return stack;
-}
-
-/** The marketplace card: square, read at thumbnail size, so few and large elements. */
-function preview() {
-  document.body.classList.add('sc-preview-body');
-  const card = h('div', 'sc-preview');
-  const lockup = h('div', 'sc-lockup');
-  lockup.append(markNode('sc-lockup__mark'), h('div', 'sc-preview__mark', 'Diaton'));
-  card.append(lockup, h('div', 'sc-preview__tag', 'Know what mixes next'), chipStack());
-  document.body.appendChild(card);
 }
 
 /** The app icon on its tile, 512 px with transparent corners. */
@@ -356,8 +334,15 @@ async function run() {
   const scene = location.hash.slice(1) || 'tracklist';
   document.body.dataset.scene = scene;
 
-  if (scene === 'preview') {
-    preview();
+  if (scene === 'preview' || scene === 'sleeve') {
+    sleeve(scene === 'preview');
+  } else if (scene === 'market-radio') {
+    document.body.append(tracklist());
+    openTransitionRadio(uriOf(TRACKS[1]));
+  } else if (scene === 'market-plan') {
+    await openSetPlanner([]);
+    await settle();
+    document.querySelector<HTMLButtonElement>('[data-crate-focus="arc:warmup-peak"]')?.click();
   } else if (scene === 'setup' || scene === 'setup-ready') {
     await app({ withPlayer: false });
     if (scene === 'setup-ready') {

@@ -110,6 +110,21 @@ const CHECKS = [
     },
   },
   {
+    scene: 'market-radio',
+    verify(html) {
+      assert.match(html, /class="sc-grid"/, 'The listing shows the key and tempo column');
+      assert.match(html, /data-verdict="Ideal"/, 'The example pair earns the advertised verdict');
+      assert.match(html, /Hear mix/);
+    },
+  },
+  {
+    scene: 'market-plan',
+    verify(html) {
+      assert.match(html, /data-crate-focus="arc:warmup-peak"[^>]*aria-pressed="true"/);
+      assert.match(html, /class="crate-arc-graph__svg"/, 'The listing shows the planned set');
+    },
+  },
+  {
     scene: 'builder',
     verify(html) {
       assert.match(html, /class="[^"]*crate-drawer--open[^"]*"/, 'Set Builder drawer opens');

@@ -1,0 +1,140 @@
+/* The Marketplace card and the page cover share the same sleeve at two aspect ratios. */
+.sleeve {
+  width: 800px;
+  height: 344px;
+  position: relative;
+  overflow: hidden;
+  background:
+    radial-gradient(ellipse 70% 105% at 84% 110%, #efa28d, #896fce 46%, transparent 85%),
+    linear-gradient(123deg, #151322 5%, #332b58 55%, #897acc);
+  color: #fffaf2;
+  isolation: isolate;
+}
+.sleeve__name {
+  position: absolute;
+  display: flex;
+  top: 40px;
+  left: 42px;
+  gap: 0.26em;
+  align-items: center;
+  font-family: 'Segoe UI', sans-serif;
+  font-weight: 800;
+  font-size: 33px;
+  line-height: 1;
+  letter-spacing: -0.035em;
+}
+.sleeve__name svg {
+  width: 1em;
+  height: 1em;
+  margin-top: 0.1em;
+}
+.sleeve h1 {
+  position: absolute;
+  top: 156px;
+  left: 39px;
+  margin: 0;
+  font-size: 58px;
+  line-height: 1;
+  font-weight: 800;
+  letter-spacing: -0.04em;
+}
+.sleeve canvas {
+  position: absolute;
+  top: -73px;
+  left: 330px;
+  border-radius: 50%;
+  box-shadow:
+    0 15px 30px #0804199c,
+    0 1px 2px #121115;
+}
+.sleeve canvas + canvas {
+  left: 531px;
+  top: 87px;
+}
+.sleeve--square {
+  width: 1000px;
+  height: 1000px;
+  background:
+    radial-gradient(ellipse 90% 65% at 15% 108%, #ff9961, transparent 94%),
+    linear-gradient(153deg, #16141e 8%, #393064 42%, #ab99ff 72%, #ebb6f4);
+}
+.sleeve--square .sleeve__name {
+  top: 54px;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 192px;
+  gap: 0.12em;
+}
+.sleeve--square canvas {
+  top: 310px;
+  left: -194px;
+  box-shadow:
+    0 28px 72px #080419a6,
+    1px 3px 6px #080419;
+}
+.sleeve--square canvas + canvas {
+  left: 370px;
+  top: 381px;
+}
+
+/* Frame the real drawer at the width of the Marketplace article. */
+body[data-scene^='market-'] {
+  background: linear-gradient(120deg, #352957, #9d82d7 60%, #f0a78e);
+}
+body[data-scene^='market-'] .crate-drawer {
+  top: 24px;
+  right: 24px;
+  bottom: 24px;
+  border-radius: 12px;
+  border: 1px solid #ffffff18;
+}
+body[data-scene='market-radio'] .crate-drawer {
+  width: 400px;
+  min-width: 0;
+}
+body[data-scene='market-radio'] .sc-page {
+  position: absolute;
+  top: 24px;
+  left: 24px;
+  width: 338px;
+  bottom: 24px;
+  overflow: hidden;
+  border-radius: 12px;
+  background: #141415;
+  box-shadow: 0 8px 24px #0b041b38;
+}
+body[data-scene='market-radio'] .sc-head {
+  padding: 20px 16px 12px;
+  align-items: center;
+  border-radius: 12px 12px 0 0;
+}
+body[data-scene='market-radio'] :is(.sc-cover, .sc-album, .sc-dur, .sc-num) {
+  display: none;
+}
+body[data-scene='market-radio'] .sc-title {
+  font-size: 28px;
+}
+body[data-scene='market-radio'] .sc-grid {
+  padding: 0 16px;
+}
+body[data-scene='market-radio'] .sc-row {
+  grid-template-columns: 1fr 123px;
+  --crate-col-px: 0px;
+  padding: 0;
+  gap: 4px;
+}
+body[data-scene='market-radio'] .sc-track {
+  gap: 9px;
+}
+body[data-scene='market-radio'] .sc-row:not(.sc-row--header) {
+  height: 54px;
+}
+body[data-scene='market-radio'] .sc-row:nth-child(2) .sc-track__title {
+  color: var(--sc-accent);
+}
+body[data-scene='market-plan'] .crate-drawer {
+  width: 752px;
+}
+body[data-scene='market-plan'] .crate-drawer__foot {
+  display: none;
+}

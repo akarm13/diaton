@@ -213,6 +213,9 @@ again, choose **Actions → Release → Run workflow** on `main`. This leaves th
 tracks through the shipping cell, popover, set builder and player code, and `npm run assets` has
 headless Chrome capture each scene. Set `CHROME=/path/to/chrome` if Chrome is not in the usual place.
 
+The Marketplace card and [listing](MARKETPLACE.md) have their own artwork. Rebuild just those images
+with `npm run assets -- preview sleeve market-radio market-plan`.
+
 ```
 ├── src/
 │   ├── index.ts, main.ts   entry point and bootstrap: renderers, menus, listeners
