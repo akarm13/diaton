@@ -23,8 +23,10 @@ export async function refreshMarketplace({
     return response;
   }
 
-  async function verify(url, attempts, delay) {
+  async function verify(base, attempts, delay, { marketplace = false } = {}) {
     for (let i = 1; i <= attempts; i++) {
+      // Marketplace appends Date.now() on each load. Retry as a fresh launch would.
+      const url = marketplace ? `${base}?time=${Date.now()}` : base;
       try {
         const response = await get(url);
         const actual = hash('sha256', new Uint8Array(await response.arrayBuffer()));
@@ -60,9 +62,21 @@ export async function refreshMarketplace({
     console.warn(`::warning::jsDelivr purge failed. ${error.message}`);
   }
 
-  await Promise.all(
-    ['net', 'xyz'].map((tld) => verify(`https://cdn.jsdelivr.${tld}${path}`, 9, 15_000)),
-  );
+  const primary = `https://cdn.jsdelivr.net${path}`;
+  const fallback = `https://cdn.jsdelivr.xyz${path}`;
+  await Promise.all([
+    verify(primary, 9, 15_000),
+    verify(primary, 9, 15_000, { marketplace: true }),
+    verify(fallback, 9, 15_000, { marketplace: true }),
+  ]);
+
+  // The .xyz proxy can keep an older copy of the bare URL after a successful purge.
+  // Report that separately once both actual Marketplace requests passed verification.
+  try {
+    await verify(fallback, 1, 0);
+  } catch (error) {
+    console.warn(`::warning::Bare fallback URL: ${error.message}. ${error.cause?.message}`);
+  }
 }
 
 if (import.meta.main) await refreshMarketplace();

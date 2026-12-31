@@ -204,9 +204,10 @@ build, the formatting check, and the Python `helper/` unit tests.
 
 **Marketplace releases.** The [release workflow](.github/workflows/release.yml) publishes
 `diaton.js` to the `dist` branch on a version tag. Once GitHub serves the new bundle, the
-`refresh-marketplace` job purges that file from jsDelivr and checks both Marketplace mirrors
-against the published SHA-256. If a mirror stays stale, use **Re-run failed jobs** in GitHub
-Actions to retry the refresh without publishing another release.
+`refresh-marketplace` job purges that file from jsDelivr. It checks the published SHA-256 against
+the primary URL and the timestamped URLs that Marketplace loads from both mirrors. If the plain
+fallback URL still serves an older copy, the job reports a warning. To refresh the latest release
+again, choose **Actions → Release → Run workflow** on `main`. This leaves the release and tag intact.
 
 **Screenshots** are rendered from Diaton's real components, not mocked up. `showcase/` feeds invented
 tracks through the shipping cell, popover, set builder and player code, and `npm run assets` has
