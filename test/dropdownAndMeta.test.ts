@@ -3,6 +3,89 @@ import test from 'node:test';
 
 import { getRowTrackMeta } from '../src/tracklist/rows.ts';
 import { fetchTrackDetails } from '../src/spotify/contextTracks.ts';
+import {
+  writeMessageField,
+  writeStringField,
+  writeBytesField,
+  writeSint32Field,
+} from '../src/spotify/wire.ts';
+
+test('desktop display metadata resolves cached songs in batches and only falls back for gaps', async (t) => {
+  const previous = (globalThis as any).Spicetify;
+  t.after(() => {
+    (globalThis as any).Spicetify = previous;
+  });
+  const fallback: string[] = [];
+  (globalThis as any).Spicetify = {
+    Platform: { AuthorizationAPI: { getState: () => ({ token: { accessToken: 'stub' } }) } },
+    CosmosAsync: {
+      get: async (url) => {
+        fallback.push(url);
+        return { tracks: [{ id: 'other', name: 'Other' }] };
+      },
+    },
+  };
+  const uri = 'spotify:track:first';
+  const out: number[] = [];
+  writeMessageField(
+    3,
+    (entry) => {
+      writeStringField(2, uri, entry);
+      writeMessageField(
+        3,
+        (payload) =>
+          writeMessageField(
+            2,
+            (track) => {
+              writeStringField(2, 'Title', track);
+              writeMessageField(
+                3,
+                (album) => {
+                  writeStringField(2, 'EP', album);
+                  writeMessageField(
+                    17,
+                    (group) =>
+                      writeMessageField(
+                        1,
+                        (image) => writeBytesField(1, new Uint8Array(20).fill(10), image),
+                        group,
+                      ),
+                    album,
+                  );
+                },
+                track,
+              );
+              for (const name of ['One', 'Two'])
+                writeMessageField(4, (artist) => writeStringField(2, name, artist), track);
+              writeSint32Field(7, 123000, track);
+            },
+            payload,
+          ),
+        entry,
+      );
+    },
+    out,
+  );
+  const fetch = t.mock.method(globalThis, 'fetch', async () => new Response(Uint8Array.from(out)));
+  const map = await fetchTrackDetails([uri, uri, 'spotify:track:other']);
+  assert.equal(fetch.mock.callCount(), 1);
+  assert.deepEqual(map.get(uri), {
+    title: 'Title',
+    artist: 'One, Two',
+    album: 'EP',
+    duration_ms: 123000,
+    cover: 'https://i.scdn.co/image/' + '0a'.repeat(20),
+  });
+  assert.deepEqual(fallback, ['https://api.spotify.com/v1/tracks?ids=other']);
+  assert.equal(map.get('spotify:track:other')?.title, 'Other');
+  const ctl = new AbortController();
+  fetch.mock.mockImplementation(async () => {
+    ctl.abort();
+    throw ctl.signal.reason;
+  });
+  await assert.rejects(fetchTrackDetails([uri], { signal: ctl.signal }), { name: 'AbortError' });
+  assert.equal(fallback.length, 1);
+});
 
 test('getRowTrackMeta reads title, artist, album, and duration from React fiber before DOM', () => {
   const row = {

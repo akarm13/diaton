@@ -24,6 +24,7 @@ const SCENES = [
   ['social', 'social.png', 800, 400, 3.2],
   ['popover', 'popover.png', 1440, 900, 2],
   ['filter', 'filter.png', 1440, 900, 2],
+  ['radio', 'transition-radio.png', 1440, 900, 2],
   ['builder', 'set-builder.png', 1440, 900, 2],
   ['nowplaying', 'now-playing.png', 720, 160, 2],
   ['setup', 'setup.png', 1440, 900, 2],

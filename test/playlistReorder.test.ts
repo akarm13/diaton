@@ -662,6 +662,16 @@ test('interrupted-run recovery, live-diff Undo, and external-edit conflict fallb
     originalUris: originalItems.map((x) => x.uri),
   });
 
+  const rearranged = [liveItems[1], liveItems[0], ...liveItems.slice(2)];
+  const orderConflict = await undoPlaylistReorder(playlistUri, {
+    loadSnapshotFn: async () => makeSnapshot(rearranged),
+    moveTransport: async () => {
+      undoTransportCalls++;
+    },
+  });
+  assert.equal(orderConflict.status, 'conflict');
+  assert.equal(undoTransportCalls, 0);
+
   // Undo on the unmodified reordered playlist restores original order and marks 'undone'.
   const normalUndo = await undoPlaylistReorder(playlistUri, {
     loadSnapshotFn: async () => makeSnapshot(liveItems, { snapshotId: `snap-${snapCounter}` }),

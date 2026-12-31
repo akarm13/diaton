@@ -1,4 +1,4 @@
-import { idb, onCacheCleared } from '../data/trackCache.ts';
+import { idb } from '../data/trackCache.ts';
 
 /**
  * Persistent Set Builder and Set Planner drafts stored in IndexedDB (`crate-tracks` meta store)
@@ -25,6 +25,7 @@ export interface PlannerDraft {
   artistWindow: number;
   moodDirection: string;
   excludeOutliers: boolean;
+  excludedUris?: string[];
   startUri: string | null;
   endUri: string | null;
   lockedUris: string[];
@@ -33,10 +34,6 @@ export interface PlannerDraft {
 }
 
 const memoryDrafts = new Map<string, any>();
-
-onCacheCleared(() => {
-  memoryDrafts.clear();
-});
 
 async function readMetaRecord(key: string): Promise<any> {
   const fromIdb: any = await idb.getMeta(key);
@@ -116,6 +113,7 @@ export async function savePlannerDraft(contextKey: string, state: any): Promise<
     artistWindow: typeof state.artistWindow === 'number' ? state.artistWindow : 1,
     moodDirection: state.moodDirection || 'off',
     excludeOutliers: Boolean(state.excludeOutliers),
+    excludedUris: Array.from(state.excludedUris ?? []),
     startUri: state.startUri ?? null,
     endUri: state.endUri ?? null,
     lockedUris: state.lockedUris ? Array.from(state.lockedUris) : [],

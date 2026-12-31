@@ -7,7 +7,7 @@
  */
 
 import { CONFIG, DOWNLOAD_FORMAT_BY_ID, isBridgeConfigured, saveConfig } from '../config.ts';
-import { idb, trackDb } from '../data/trackCache.ts';
+import { idb } from '../data/trackCache.ts';
 import { downloadTracks } from '../download/menu.ts';
 import {
   getDownloadProgress,
@@ -17,7 +17,6 @@ import {
 import { formatBpm } from '../music/format.ts';
 import { transitionWord } from '../music/mixing.ts';
 import { loadContextTracks, loadPlaylistRawSnapshot } from '../spotify/contextTracks.ts';
-import { getTrackInfoBatch } from '../spotify/metadata.ts';
 import {
   buildTargetUids,
   checkReorderEligibility,
@@ -26,7 +25,7 @@ import {
   reorderPlaylistInPlace,
   undoPlaylistReorder,
 } from '../spotify/playlistReorder.ts';
-import { isTrackUri, parseTrackId } from '../spotify/uri.ts';
+import { isTrackUri } from '../spotify/uri.ts';
 import {
   ICON_FIT_CLASH,
   ICON_LOCK,
@@ -66,12 +65,14 @@ import {
   formatBpmSpan,
   tracksLeftOut,
 } from './plannerSession.ts';
+import { runPlan, workerThreshold } from './plannerWorker.ts';
 import { attachRowDrag, dropIndex } from './rowDrag.ts';
 import {
   buildTrackMetaMap,
   cancelTransitionPreview,
   exportLinkNote,
   getTransitionPreviewState,
+  loadMixTracks,
   hydrateCandidate,
   notify,
   nudgePreview,
@@ -120,28 +121,8 @@ export async function resolvePlannerTracks(uris: any, { signal, onProgress }: an
   );
 
   if (uniqueSelected.length > 1) {
-    const ids = uniqueSelected.map((uri) => parseTrackId(uri)).filter(Boolean) as string[];
-    const missingIds = ids.filter((id) => !trackDb[id]);
-    if (missingIds.length > 0) {
-      onProgress?.({ done: 0, total: missingIds.length });
-      await getTrackInfoBatch(missingIds, { signal });
-      onProgress?.({ done: missingIds.length, total: missingIds.length });
-    }
-    if (signal?.aborted) throw signal.reason ?? new DOMException('Aborted', 'AbortError');
-
-    return uniqueSelected.map((uri) => {
-      const dom = readDomTrackDetails(uri);
-      const id = parseTrackId(uri) || '';
-      return {
-        uri,
-        id,
-        title: dom?.title || 'Unknown track',
-        artist: dom?.artist || '',
-        album: dom?.album || '',
-        cover: (dom as any)?.cover || '',
-        duration_ms: trackDb[id]?.duration_ms ?? null,
-      };
-    });
+    const selected = await loadMixTracks(uniqueSelected, signal, onProgress);
+    return Array.from(selected.values());
   }
 
   return loadContextTracks({ signal, onProgress });
@@ -225,6 +206,7 @@ function OptionSegmentedGroup({
 
 function PlannerFooter({
   state,
+  partial,
   isPlaylistView,
   playlistUri,
   drawerSignal,
@@ -242,6 +224,7 @@ function PlannerFooter({
   reorderAbortRef,
 }: {
   state: any;
+  partial: boolean;
   isPlaylistView: boolean;
   playlistUri: string | null;
   drawerSignal: AbortSignal;
@@ -258,7 +241,7 @@ function PlannerFooter({
   onStartDownload: () => void;
   reorderAbortRef: { current: AbortController | null };
 }) {
-  const { useEffect, useState } = getReact();
+  const { useEffect, useState, useMemo } = getReact();
   const [customPlaylistName, setCustomPlaylistName] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [reorderRunning, setReorderRunning] = useState(false);
@@ -272,45 +255,51 @@ function PlannerFooter({
   const defaultSetName = `Diaton Set (${manual ? 'Custom' : arcLabel})`;
   const setName = (customPlaylistName !== null ? customPlaylistName.trim() : '') || defaultSetName;
 
-  let plannedTarget: any = null;
-  let plannedMoves: any[] = [];
-  if (
-    isPlaylistView &&
-    rawSnapshot &&
-    !rawSnapshot.renderedOnly &&
-    rawSnapshot.loadedCount === rawSnapshot.totalLength &&
-    Array.isArray(rawSnapshot.items) &&
-    rawSnapshot.items.every((item: any) => Boolean(item?.uid)) &&
-    !rawSnapshot.hasDuplicateTrackUris
-  ) {
-    plannedTarget = buildTargetUids(
-      rawSnapshot.items,
-      ordered.map((t: any) => t.uri),
-    );
-    if (plannedTarget.targetUids.length === rawSnapshot.items.length) {
-      try {
-        plannedMoves = computeMinimalMoves(
-          rawSnapshot.items.map((item: any) => item.uid),
-          plannedTarget.targetUids,
-        );
-      } catch {
-        plannedMoves = [];
+  const { plannedTarget, plannedMoves } = useMemo(() => {
+    let plannedTarget: any = null;
+    let plannedMoves: any[] = [];
+    if (
+      isPlaylistView &&
+      rawSnapshot &&
+      !rawSnapshot.renderedOnly &&
+      rawSnapshot.loadedCount === rawSnapshot.totalLength &&
+      Array.isArray(rawSnapshot.items) &&
+      rawSnapshot.items.every((item: any) => Boolean(item?.uid)) &&
+      !rawSnapshot.hasDuplicateTrackUris
+    ) {
+      plannedTarget = buildTargetUids(
+        rawSnapshot.items,
+        ordered.map((t: any) => t.uri),
+      );
+      if (plannedTarget.targetUids.length === rawSnapshot.items.length) {
+        try {
+          plannedMoves = computeMinimalMoves(
+            rawSnapshot.items.map((item: any) => item.uid),
+            plannedTarget.targetUids,
+          );
+        } catch {
+          plannedMoves = [];
+        }
       }
     }
-  }
 
-  const reorderEligibility = isPlaylistView
-    ? reorderMetaLoading
-      ? { ok: false, reason: 'Checking playlist edit permissions…' }
-      : checkReorderEligibility({
-          isPlaylist: isPlaylistView,
-          snapshot: rawSnapshot,
-          setLength: state.targetMinutes == null ? 'all' : `${state.targetMinutes}m`,
-          excludeOutliers: state.excludeOutliers,
-          moveCount: plannedMoves.length,
-          idbAvailable,
-        })
-    : { ok: false, reason: 'Only available on a single playlist view' };
+    return { plannedTarget, plannedMoves };
+  }, [ordered, rawSnapshot, isPlaylistView]);
+
+  const reorderEligibility = partial
+    ? { ok: false, reason: 'Full playlist contents could not be loaded' }
+    : isPlaylistView
+      ? reorderMetaLoading
+        ? { ok: false, reason: 'Checking playlist edit permissions…' }
+        : checkReorderEligibility({
+            isPlaylist: isPlaylistView,
+            snapshot: rawSnapshot,
+            setLength: state.targetMinutes == null ? 'all' : `${state.targetMinutes}m`,
+            excludeOutliers: state.excludeOutliers,
+            moveCount: plannedMoves.length,
+            idbAvailable,
+          })
+      : { ok: false, reason: 'Only available on a single playlist view' };
 
   useEffect(() => {
     if (!reorderEligibility.ok && confirmingReorder) {
@@ -636,6 +625,7 @@ function PlannerFooter({
 }
 
 function SetPlannerApp({
+  partial,
   candidates,
   leftOut,
   startUri,
@@ -645,6 +635,7 @@ function SetPlannerApp({
   footRoot,
   reorderAbortRef,
 }: {
+  partial: boolean;
   candidates: any[];
   leftOut: any[];
   startUri: string | null;
@@ -656,7 +647,10 @@ function SetPlannerApp({
 }) {
   const { useEffect, useMemo, useRef, useState } = getReact();
 
-  const session = useMemo(() => createPlannerSession(candidates, { startUri }), []);
+  const session = useMemo(
+    () => createPlannerSession(candidates, { startUri, deferAt: workerThreshold }),
+    [],
+  );
   const draftContextKey = useMemo(
     () =>
       playlistUri ||
@@ -681,7 +675,7 @@ function SetPlannerApp({
     getTransitionPreviewState(),
   );
 
-  const [reorderMetaLoading, setReorderMetaLoading] = useState(isPlaylistView);
+  const [reorderMetaLoading, setReorderMetaLoading] = useState(isPlaylistView && !partial);
   const [rawSnapshot, setRawSnapshot] = useState<any>(null);
   const [latestReorderEntry, setLatestReorderEntry] = useState<any>(null);
   const [idbAvailable, setIdbAvailable] = useState(false);
@@ -692,8 +686,12 @@ function SetPlannerApp({
   const pendingFocusKeyRef = useRef<string | null>(null);
   const focusInsideDrawerRef = useRef(false);
 
+  const draftReady = useRef(false);
+  const persistAfterPlan = useRef(false);
   const persistPlanner = () => {
-    void savePlannerDraft(draftContextKey, session.getState());
+    if (!draftReady.current || pendingPlannerDraft || partial) return;
+    if (session.getState().pending) persistAfterPlan.current = true;
+    else void savePlannerDraft(draftContextKey, session.getState());
   };
 
   // Focus retention across row moves, Re-order, and disabled/unmounted controls.
@@ -781,13 +779,17 @@ function SetPlannerApp({
 
   // Load saved planner draft + playlist in-place reorder metadata asynchronously.
   useEffect(() => {
+    if (partial) return;
     loadPlannerDraft(draftContextKey)
       .then((draft) => {
-        if (!drawer.signal.aborted && draft && !session.getState().manual) {
+        draftReady.current = true;
+        if (!drawer.signal.aborted && draft) {
           setPendingPlannerDraft(draft);
         }
       })
-      .catch(() => {});
+      .catch(() => {
+        draftReady.current = true;
+      });
 
     if (isPlaylistView && playlistUri) {
       Promise.all([
@@ -805,31 +807,66 @@ function SetPlannerApp({
   }, [drawer.signal]);
 
   const state = session.getState();
+  const request = state.pending;
+  const [failedRequest, setFailedRequest] = useState(null);
+  useEffect(() => {
+    if (!request || drawer.signal.aborted) return;
+    const controller = new AbortController();
+    const cancel = () => controller.abort();
+    drawer.signal.addEventListener('abort', cancel);
+    runPlan(request, controller.signal)
+      .then((result) => {
+        if (controller.signal.aborted || !session.completePlan(request, result)) return;
+        if (persistAfterPlan.current) {
+          persistAfterPlan.current = false;
+          void savePlannerDraft(draftContextKey, session.getState());
+        }
+        bump();
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setFailedRequest(request);
+      });
+    return () => {
+      drawer.signal.removeEventListener('abort', cancel);
+      cancel();
+    };
+  }, [request]);
   const { ordered, analysis, arc, excludeOutliers, excludedCount, manual } = state;
   const roughCount = analysis.roughIndices.length;
   const arcLabel = ARC_PRESETS.find((p) => p.id === arc)?.label || 'Smooth';
   const runtimeLabel = formatApproxRuntime(ordered);
   const bpmSpanLabel = formatBpmSpan(ordered);
 
-  const subtitleText = [
-    `${ordered.length} tracks`,
-    runtimeLabel,
-    bpmSpanLabel,
-    leftOut.length > 0 ? `${leftOut.length} left out` : '',
-    roughCount === 0
-      ? 'every transition mixes'
-      : `${roughCount} clash${roughCount === 1 ? '' : 'es'}`,
-    manual ? 'your order' : '',
-    announcement,
-  ]
-    .filter(Boolean)
-    .join(' · ');
+  const subtitleText = request
+    ? failedRequest === request
+      ? 'Could not order this set'
+      : `Ordering ${request.tracks.length} tracks…`
+    : [
+        `${ordered.length} tracks`,
+        runtimeLabel,
+        bpmSpanLabel,
+        leftOut.length > 0 ? `${leftOut.length} left out` : '',
+        roughCount === 0
+          ? 'every transition mixes'
+          : `${roughCount} clash${roughCount === 1 ? '' : 'es'}`,
+        manual ? 'your order' : '',
+        announcement,
+      ]
+        .filter(Boolean)
+        .join(' · ');
 
   useEffect(() => {
     drawer.setSubtitle(subtitleText);
   }, [subtitleText]);
 
-  const visible = ordered.slice(0, MAX_ROWS);
+  const visible = request ? [] : ordered.slice(0, MAX_ROWS);
+  const openBridges = useMemo(
+    () =>
+      openBridgeSeamIndex == null || request
+        ? []
+        : session.suggestBridges(openBridgeSeamIndex, [], 3),
+    [state, openBridgeSeamIndex],
+  );
   const place = (uri: string) => session.getState().ordered.findIndex((t) => t.uri === uri) + 1;
 
   const { ownedLocations } = useDrawerLibraryStatus(
@@ -917,6 +954,7 @@ function SetPlannerApp({
   const footerElement = (
     <PlannerFooter
       state={state}
+      partial={partial}
       isPlaylistView={isPlaylistView}
       playlistUri={playlistUri}
       drawerSignal={drawer.signal}
@@ -939,17 +977,32 @@ function SetPlannerApp({
   );
 
   useEffect(() => {
-    drawer.footerEl.hidden = false;
+    drawer.footerEl.hidden = Boolean(request);
     if (!hasPortal && footRoot) {
-      footRoot.render(footerElement);
+      footRoot.render(request ? null : footerElement);
     }
   });
+
+  if (request)
+    return (
+      <p className="crate-drawer__empty" role="status">
+        {failedRequest === request
+          ? 'Unable to order these tracks. Close the drawer and try again.'
+          : 'Finding transitions…'}
+      </p>
+    );
 
   const optionsSummary = activeOptionSummary(state);
 
   return (
     <>
       <div>
+        {partial && (
+          <div className="crate-plan__notice" role="status">
+            Only part of this playlist loaded. Reopen the planner to retry before reordering it in
+            Spotify.
+          </div>
+        )}
         {pendingPlannerDraft ? (
           <div className="crate-plan__notice crate-draft-banner">
             <span>{`Saved set plan (${pendingPlannerDraft.orderedUris.length} tracks)`}</span>
@@ -1242,7 +1295,6 @@ function SetPlannerApp({
             const seam = i > 0 ? analysis.seams[i - 1] : null;
             const prevTrack = i > 0 ? visible[i - 1] : null;
             const isRough = seam?.level === 'clash';
-            const bridges = isRough ? session.suggestBridges(i, [], 3) : [];
             const isBridgeOpen = openBridgeSeamIndex === i;
             const isSeamMixActive = Boolean(
               prevTrack &&
@@ -1304,7 +1356,7 @@ function SetPlannerApp({
                       ) : null}
                     </div>
 
-                    {isRough && bridges.length > 0 ? (
+                    {isRough ? (
                       <div className="crate-plan__bridge-bar">
                         <button
                           type="button"
@@ -1313,12 +1365,15 @@ function SetPlannerApp({
                           aria-expanded={isBridgeOpen}
                           onClick={() => setOpenBridgeSeamIndex(isBridgeOpen ? null : i)}
                         >
-                          {isBridgeOpen ? 'Hide bridges' : `Fix clash (${bridges.length})`}
+                          {isBridgeOpen ? 'Hide bridges' : 'Fix clash'}
                         </button>
 
                         {isBridgeOpen ? (
                           <div className="crate-plan__bridge-list">
-                            {bridges.map((pick) => {
+                            {openBridges.length === 0 ? (
+                              <span>No unlocked track fits both sides.</span>
+                            ) : null}
+                            {openBridges.map((pick) => {
                               const titleText = pick.track.artist
                                 ? `${pick.track.title} — ${pick.track.artist}`
                                 : pick.track.title;
@@ -1676,8 +1731,10 @@ export async function openSetPlanner(uris: any) {
           };
   }
 
+  const partial = isPlaylistView && Boolean((tracks as any).renderedOnly || (tracks as any).capped);
   const appElement = (
     <SetPlannerApp
+      partial={partial}
       candidates={candidates}
       leftOut={leftOut}
       startUri={startUri}

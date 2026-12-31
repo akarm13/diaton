@@ -6,7 +6,7 @@ import {
   downloadedTrackData,
   matchRekordboxTracks,
 } from '../spotify/bridge.ts';
-import { extractCoverUrl } from '../spotify/contextTracks.ts';
+import { extractCoverUrl, fetchTrackDetails, withTrackInfo } from '../spotify/contextTracks.ts';
 import { parseTrackId } from '../spotify/uri.ts';
 import { getRowTrackMeta } from '../tracklist/rows.ts';
 import { el } from '../utils/dom.ts';
@@ -82,6 +82,7 @@ export function cancelTransitionPreview() {
   } else if (transitionState.active) {
     emitTransitionState({ active: false, phase: 'idle', fromUri: null, toUri: null });
   }
+  cancelPendingPreviewSeek();
 }
 
 /**
@@ -201,6 +202,7 @@ function scheduleTargetSeek(
   };
 
   const onSongChange = () => {
+    // A single-track preview can receive an intermediate event before Spotify activates it.
     trySeek();
   };
 
@@ -223,6 +225,7 @@ function playUriWithSeek(
   uri: string,
   computeTarget: ((liveDur: number | null) => number | null) | null,
   explicitDurationMs?: number | null,
+  onRejected?: (err: any) => void,
 ): boolean {
   cancelPendingPreviewSeek();
   let started = false;
@@ -238,10 +241,15 @@ function playUriWithSeek(
     const id = parseTrackId(uri);
     const knownDur = explicitDurationMs ?? (id ? trackDb[id]?.duration_ms : null) ?? null;
     scheduleTargetSeek(uri, computeTarget, knownDur);
+    const ownSeek = cancelPendingSeek;
     if (playPromise && typeof playPromise.then === 'function') {
       playPromise
         .then(() => {
-          if (Spicetify?.Player?.data?.item?.uri === uri && cancelPendingSeek) {
+          if (
+            Spicetify?.Player?.data?.item?.uri === uri &&
+            ownSeek &&
+            cancelPendingSeek === ownSeek
+          ) {
             const target = computeTarget(
               knownDur ??
                 Spicetify?.Player?.getDuration?.() ??
@@ -256,8 +264,13 @@ function playUriWithSeek(
             }
           }
         })
-        .catch(() => {});
+        .catch((err) => {
+          if (cancelPendingSeek === ownSeek) cancelPendingPreviewSeek();
+          onRejected?.(err);
+        });
     }
+  } else if (playPromise && typeof playPromise.catch === 'function') {
+    playPromise.catch((err) => onRejected?.(err));
   }
   return started;
 }
@@ -298,7 +311,7 @@ export function previewTransition(
   const toUri = typeof toTrack === 'string' ? toTrack : toTrack?.uri;
   const fromDur = typeof fromTrack === 'object' ? (fromTrack?.duration_ms ?? null) : null;
   const toDur = typeof toTrack === 'object' ? (toTrack?.duration_ms ?? null) : null;
-  if (!fromUri || !toUri) return false;
+  if (!fromUri || !toUri || signal?.aborted) return false;
 
   if (
     transitionState.active &&
@@ -313,8 +326,8 @@ export function previewTransition(
   const safeLead = Math.max(25, leadMs);
   const safeHold = Math.max(25, holdMs);
   markPreviewPlaybackUri(fromUri, safeLead + PREVIEW_GUARD_TTL_MS);
-  markPreviewPlaybackUri(toUri, safeLead + safeHold + PREVIEW_GUARD_TTL_MS);
-
+  const player = Spicetify.Player;
+  let expectedUri = fromUri;
   let cutTimer: ReturnType<typeof setTimeout> | null = null;
   let endTimer: ReturnType<typeof setTimeout> | null = null;
   let stopped = false;
@@ -325,11 +338,20 @@ export function previewTransition(
     if (cutTimer) clearTimeout(cutTimer);
     if (endTimer) clearTimeout(endTimer);
     signal?.removeEventListener?.('abort', cleanup);
+    player?.removeEventListener?.('songchange', checkPlayback);
     cancelPendingPreviewSeek();
     if (cancelActiveTransition === cleanup) cancelActiveTransition = null;
     emitTransitionState({ active: false, phase: 'idle', fromUri: null, toUri: null });
   };
 
+  const checkPlayback = () => {
+    if (player?.data?.item?.uri !== expectedUri) cleanup();
+  };
+  const onRejected = (err: any) => {
+    if (stopped) return;
+    cleanup();
+    notify(`Could not preview mix: ${err?.message || String(err)}`, true);
+  };
   cancelActiveTransition = cleanup;
   signal?.addEventListener?.('abort', cleanup, { once: true });
 
@@ -338,19 +360,33 @@ export function previewTransition(
       fromUri,
       (dur) => computeOutroPreviewSeek(dur, safeLead),
       fromDur,
+      onRejected,
     );
     if (!started) {
       cleanup();
       return false;
     }
+    player?.addEventListener?.('songchange', checkPlayback);
     emitTransitionState({ active: true, phase: 'outro', fromUri, toUri });
 
     cutTimer = setTimeout(() => {
       if (stopped) return;
       cutTimer = null;
+      // A manual skip or pause wins, including clients that missed the songchange event.
+      if (player?.data?.item?.uri !== fromUri || player?.isPlaying?.() === false) {
+        cleanup();
+        return;
+      }
+      expectedUri = toUri;
       markPreviewPlaybackUri(toUri, safeHold + PREVIEW_GUARD_TTL_MS);
       try {
-        playUriWithSeek(toUri, (dur) => computeDropPreviewSeek(dur), toDur);
+        if (
+          !playUriWithSeek(toUri, (dur) => computeDropPreviewSeek(dur), toDur, onRejected) ||
+          stopped
+        ) {
+          cleanup();
+          return;
+        }
       } catch (err: any) {
         notify(`Could not preview incoming track: ${err?.message || String(err)}`, true);
         cleanup();
@@ -440,6 +476,59 @@ export async function unqueueTracks(uris) {
   }
 }
 
+/**
+ * Serialize edits made by this drawer. Only a successful tail Add gives us a queue
+ * entry to replace. Branch picks, followed tracks and restored drafts own no entries.
+ */
+export function createBuilderQueue() {
+  const owned: string[] = [];
+  let pending = Promise.resolve();
+  function enqueue(task: () => Promise<void>) {
+    pending = pending.then(task);
+    return pending;
+  }
+  return {
+    add(uri: string) {
+      return enqueue(async () => {
+        if (await queueTracks([uri])) owned.push(uri);
+      });
+    },
+    replace(uri: string, replacement?: string) {
+      return enqueue(async () => {
+        const at = owned.indexOf(uri);
+        if (at < 0) return;
+        // The public queue API can append and remove. Rebuild just our suffix on
+        // a swap, skipping tracks that have already played.
+        const upcoming = (globalThis as any).Spicetify?.Queue?.nextTracks;
+        const live = Array.isArray(upcoming)
+          ? upcoming.map((t) => (t.contextTrack ?? t)?.uri)
+          : null;
+        const suffix = owned.slice(at, replacement ? undefined : at + 1);
+        if (live && !live.includes(uri)) {
+          owned.splice(at, 1);
+          return;
+        }
+        const queued = live ? suffix.filter((u) => live.includes(u)) : suffix;
+        if (live && queued.some((u) => live.indexOf(u) !== live.lastIndexOf(u))) {
+          notify('Duplicate queue entries. Check the Spotify queue before continuing.', true);
+          return;
+        }
+        if (replacement && live && queued.some((u, i) => live[live.indexOf(uri) + i] !== u)) {
+          notify('The queue changed. Check the order in Spotify before swapping.', true);
+          return;
+        }
+        if (!(await unqueueTracks(queued))) return;
+        owned.splice(at, suffix.length);
+        if (replacement) {
+          const updated = [replacement, ...queued.slice(1)];
+          if (await queueTracks(updated)) owned.push(...updated);
+          else if (await queueTracks(queued)) owned.push(...queued);
+        }
+      });
+    },
+  };
+}
+
 /** Create a brand-new Spotify playlist with `uris`. Never mutates an existing playlist. */
 export async function saveAsNewPlaylist(name, uris) {
   const list = (Array.isArray(uris) ? uris : []).filter(Boolean);
@@ -509,12 +598,48 @@ export function buildTrackMetaMap(tracks) {
   return map;
 }
 
+/** Resolve a selection independently of the page, including tracks evicted from memory. */
+export async function loadMixTracks(
+  uris: string[],
+  signal?: AbortSignal,
+  onProgress?: (progress: { done: number; total: number }) => void,
+) {
+  const unique = new Set(uris);
+  const details = visibleDetails(unique);
+  const tracks: any[] = [];
+  const unnamed: string[] = [];
+  for (const uri of unique) {
+    const id = parseTrackId(uri);
+    if (!id) continue;
+    const meta = details.get(uri);
+    if (!meta?.title || meta.title.startsWith('spotify:track:')) unnamed.push(uri);
+    tracks.push({ uri, id, ...meta });
+  }
+  const [{ enriched }, names] = await Promise.all([
+    withTrackInfo(tracks, { signal, onProgress }),
+    fetchTrackDetails(unnamed, { signal }),
+  ]);
+  if (signal?.aborted) throw signal.reason;
+  const result = new Map<string, any>();
+  for (const track of enriched) {
+    Object.assign(track, names.get(track.uri));
+    if (!track.title || track.title.startsWith('spotify:track:')) track.title = 'Untitled track';
+    result.set(track.uri, track);
+  }
+  return result;
+}
+
 export function hydrateCandidate(track) {
   const info = (track?.id ? trackDb[track.id] : null) ?? track?.info ?? null;
   const candidate = toCandidate(track, info ?? track);
   if (!candidate) return null;
   return {
     ...candidate,
+    altKey: info?.altKey,
+    altMode: info?.altMode,
+    keySource: info?.keySource,
+    tempoSource: info?.tempoSource,
+    altTempo: info?.altTempo,
     album: track.album || '',
     cover: track.cover || candidate.cover || '',
     duration_ms: track.duration_ms ?? info?.duration_ms ?? null,
@@ -535,44 +660,51 @@ export function setlistText(order) {
 
 /** Title, artist and album for a track, from its row on the page (fiber or DOM) or the player/queue. */
 export function readDomTrackDetails(uri) {
+  return visibleDetails(new Set([uri])).get(uri) ?? null;
+}
+
+// Index the viewport and queue once, even for a multi-selection or a long saved draft.
+function visibleDetails(wanted: Set<string>) {
+  const details = new Map<string, any>();
   if (typeof document !== 'undefined' && typeof document.querySelectorAll === 'function') {
     for (const row of document.querySelectorAll<HTMLElement>('[data-crate-uri]')) {
-      if (row?.dataset?.crateUri !== uri) continue;
+      const uri = row?.dataset?.crateUri;
+      if (!uri || !wanted.has(uri)) continue;
       const meta = getRowTrackMeta(row);
-      if (meta && meta.title) return meta;
+      if (meta?.title) details.set(uri, meta);
+      if (details.size === wanted.size) return details;
     }
   }
   const playing = (globalThis as any).Spicetify?.Player?.data?.item;
-  if (playing?.uri === uri && playing?.name) {
-    const artist = (playing.artists || [])
-      .map((a) => a?.name)
-      .filter(Boolean)
-      .join(', ');
-    return {
+  if (playing?.name && wanted.has(playing.uri) && !details.has(playing.uri)) {
+    details.set(playing.uri, {
       title: playing.name,
-      artist,
+      artist: (playing.artists || [])
+        .map((a) => a?.name)
+        .filter(Boolean)
+        .join(', '),
       album: playing.album?.name || '',
       cover: extractCoverUrl(playing),
       duration_ms: playing.duration?.milliseconds ?? null,
-    };
+    });
   }
   const queued = (globalThis as any).Spicetify?.Queue?.nextTracks;
-  if (Array.isArray(queued)) {
+  if (details.size < wanted.size && Array.isArray(queued)) {
     for (const entry of queued) {
       const item = entry?.contextTrack ?? entry;
-      if (item?.uri !== uri) continue;
+      if (!wanted.has(item?.uri) || details.has(item?.uri)) continue;
       const title = item?.metadata?.title || item?.name || '';
       if (!title) continue;
-      return {
+      details.set(item.uri, {
         title,
         artist: item?.metadata?.artist_name || '',
         album: item?.metadata?.album_title || '',
         cover: extractCoverUrl(item),
         duration_ms: Number(item?.metadata?.duration) || null,
-      };
+      });
     }
   }
-  return null;
+  return details;
 }
 
 /** File name for an exported set: derived from the set's own name. */

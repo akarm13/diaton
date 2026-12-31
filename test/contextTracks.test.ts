@@ -33,6 +33,35 @@ function makeTrackItems(start, count) {
   });
 }
 
+test('a rendered-only list does not mask a recovered full playlist', async (t) => {
+  const prev = globalThis.Spicetify;
+  const dom = globalThis.document;
+  clearContextCache();
+  t.after(() => {
+    globalThis.Spicetify = prev;
+    globalThis.document = dom;
+    clearContextCache();
+    delete trackDb.tr0;
+    delete trackDb.tr1;
+  });
+  let recovered = false;
+  globalThis.Spicetify = {
+    Platform: {
+      History: { location: { pathname: '/playlist/brief' } },
+      PlaylistAPI: { getContents: async () => ({ items: recovered ? makeTrackItems(0, 2) : [] }) },
+    },
+  };
+  globalThis.document = {
+    querySelectorAll: () => [
+      { dataset: { crateUri: 'spotify:track:tr0' }, querySelector: () => null },
+    ],
+  };
+  trackDb.tr0 = trackDb.tr1 = { key: 9, mode: 0, tempo: 125 };
+  assert.equal((await loadContextTracks()).renderedOnly, true);
+  recovered = true;
+  assert.equal((await loadContextTracks()).length, 2);
+});
+
 test('loadContextTracks paginates PlaylistAPI beyond 50 tracks and clearAllCache invalidates it', async (t) => {
   const prevSpicetify = globalThis.Spicetify;
   const prevIdb = globalThis.indexedDB;

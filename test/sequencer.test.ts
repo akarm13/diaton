@@ -1031,7 +1031,7 @@ test('estimateSetDurationMs and selectAndOrderSubset handle timed subsets, propo
   assert.equal(floorRes.order[3].uri, longTracks[9].uri);
 });
 
-test('MEMO_TABLE_MAX_TRACKS = 2048 sparse Map fallback handles N = 2049 cleanly', () => {
+test('bounded pair cache preserves the full permutation above 2,048 tracks', () => {
   const big = randomSet(2049, 99, { artists: 500 });
   const ordered = orderSet(big, { arc: 'smooth', starts: 1 });
   assert.equal(ordered.length, 2049);

@@ -3,10 +3,9 @@ import {
   estimateSetDurationMs,
   findBridgeCandidates,
   fixedSlots,
-  orderSet,
   scoreSeams,
-  selectAndOrderSubset,
 } from './sequencer.ts';
+import { sequencePlan, type PlanRequest, type PlanResult } from './sequencePlan.ts';
 
 /**
  * Pure stateful Set Planner session and option presets (no DOM, no Spicetify).
@@ -115,6 +114,7 @@ export function createPlannerSession(
     targetMinutes = null,
     artistWindow = 1,
     moodDirection = 'off',
+    deferAt = Infinity,
   }: any = {},
 ) {
   const pool = Array.isArray(candidates) ? candidates.slice() : [];
@@ -133,6 +133,10 @@ export function createPlannerSession(
   let subsetExcludedCount = 0;
   let overBudgetFloor = false;
   let state;
+  let pending: PlanRequest | null = null;
+  const positions: number[] = [];
+  const ranks = new Map<string, number>();
+  const indices = new Map<string, number>();
 
   const valenceCount = pool.filter(
     (t) => typeof t?.valence === 'number' && Number.isFinite(t.valence),
@@ -151,28 +155,26 @@ export function createPlannerSession(
       .filter((entry) => locked.has(entry.uri)),
   });
 
-  const sequence = () => {
-    const seqOpts = {
-      arc: currentArc,
-      harmonicStyle: currentHarmonicStyle,
-      artistWindow: currentArtistWindow,
-      moodDirection: moodAvailable ? currentMoodDirection : 'off',
-      constraints: constraints(),
-    };
-    if (currentTargetMinutes != null) {
-      const result = selectAndOrderSubset(activeTracks(), {
-        ...seqOpts,
-        targetMinutes: currentTargetMinutes,
-      });
-      order = result.order;
-      subsetExcludedCount = result.excluded.length;
-      overBudgetFloor = Boolean(result.overBudgetFloor);
-    } else {
-      order = orderSet(activeTracks(), seqOpts);
-      subsetExcludedCount = 0;
-      overBudgetFloor = false;
-    }
+  const applyPlan = (result: PlanResult) => {
+    ({ order, subsetExcludedCount, overBudgetFloor } = result);
     manual = false;
+    pending = null;
+  };
+
+  const sequence = () => {
+    const request: PlanRequest = {
+      tracks: activeTracks(),
+      options: {
+        targetMinutes: currentTargetMinutes,
+        arc: currentArc,
+        harmonicStyle: currentHarmonicStyle,
+        artistWindow: currentArtistWindow,
+        moodDirection: moodAvailable ? currentMoodDirection : 'off',
+        constraints: constraints(),
+      },
+    };
+    if (request.tracks.length >= deferAt) pending = request;
+    else applyPlan(sequencePlan(request));
   };
 
   const layOut = (freeSequence) => {
@@ -195,10 +197,21 @@ export function createPlannerSession(
   };
 
   const snapshot = () => {
+    positions.length = 0;
+    ranks.clear();
+    indices.clear();
+    order.forEach((track, index) => {
+      indices.set(track.uri, index);
+      if (!isHeld(track.uri)) {
+        ranks.set(track.uri, positions.length);
+        positions.push(index);
+      }
+    });
     const analysis = scoreSeams(order);
     const excludableUris = excludeOutliers ? [] : excludable(analysis);
     state = {
       ordered: order,
+      pending,
       analysis,
       arc: currentArc,
       harmonicStyle: currentHarmonicStyle,
@@ -211,6 +224,7 @@ export function createPlannerSession(
       overBudgetFloor,
       estimatedDurationMs: estimateSetDurationMs(order),
       excludeOutliers,
+      excludedUris: new Set(excludedUris),
       excludedCount: excludeOutliers ? excludedUris.size : 0,
       excludableUris,
       excludableCount: excludableUris.length,
@@ -222,18 +236,8 @@ export function createPlannerSession(
     return state;
   };
 
-  const freePositions = () => {
-    const positions: number[] = [];
-    order.forEach((track, index) => {
-      if (!isHeld(track.uri)) positions.push(index);
-    });
-    return positions;
-  };
-
   const moveToRank = (uri, pickRank) => {
-    if (isHeld(uri)) return state;
-    const positions = freePositions();
-    const rank = positions.indexOf(order.findIndex((track) => track.uri === uri));
+    const rank = ranks.get(uri) ?? -1;
     if (rank < 0) return state;
     const target = Math.max(0, Math.min(positions.length - 1, pickRank(rank, positions)));
     if (target === rank) return state;
@@ -267,10 +271,28 @@ export function createPlannerSession(
     return snapshot();
   };
 
+  // Inserting a bridge shifts every slot between its old and new position.
+  const canBridge = (seamIndex: number) => {
+    let left = seamIndex - 1,
+      right = seamIndex;
+    while (left >= 0 && !locked.has(order[left].uri)) left--;
+    while (right < order.length && !locked.has(order[right].uri)) right++;
+    return (track) => {
+      const index = indices.get(track.uri) ?? order.length;
+      return !isHeld(track.uri) && index > left && (right === order.length || index < right);
+    };
+  };
+
   sequence();
   snapshot();
 
   return {
+    completePlan(request: PlanRequest, result: PlanResult) {
+      if (request !== pending) return false;
+      applyPlan(result);
+      snapshot();
+      return true;
+    },
     getState() {
       return state;
     },
@@ -323,8 +345,7 @@ export function createPlannerSession(
     },
     moveTarget(uri, delta) {
       if (isHeld(uri)) return -1;
-      const positions = freePositions();
-      const rank = positions.indexOf(order.findIndex((track) => track.uri === uri));
+      const rank = ranks.get(uri) ?? -1;
       const target = rank + delta;
       return rank >= 0 && target >= 0 && target < positions.length ? positions[target] : -1;
     },
@@ -363,15 +384,14 @@ export function createPlannerSession(
       const fromTrack = order[seamIndex - 1];
       const toTrack = order[seamIndex];
       if (!fromTrack || !toTrack) return [];
-      const heldUris = new Set<string>(locked);
-      if (pinnedStart) heldUris.add(pinnedStart);
-      if (pinnedEnd) heldUris.add(pinnedEnd);
       const combinedPool = [...pool, ...(Array.isArray(extraCandidates) ? extraCandidates : [])];
-      return findBridgeCandidates(fromTrack, toTrack, combinedPool, { heldUris, limit });
+      return findBridgeCandidates(fromTrack, toTrack, combinedPool.filter(canBridge(seamIndex)), {
+        limit,
+      });
     },
     bridgeSeam(seamIndex, bridgeTrack) {
       if (!bridgeTrack?.uri || seamIndex < 1 || seamIndex > order.length) return state;
-      if (isHeld(bridgeTrack.uri)) return state;
+      if (!canBridge(seamIndex)(bridgeTrack)) return state;
       const fromUri = order[seamIndex - 1]?.uri;
       const toUri = order[seamIndex]?.uri;
       if (!fromUri || !toUri || bridgeTrack.uri === fromUri || bridgeTrack.uri === toUri) {
@@ -395,6 +415,7 @@ export function createPlannerSession(
       const byUri = new Map(pool.map((t) => [t.uri, t]));
       const matched = draft.orderedUris.map((u) => byUri.get(u)).filter(Boolean);
       if (matched.length < 2) return state;
+      pending = null;
 
       if (ARC_PRESETS.some((p) => p.id === draft.arc)) currentArc = draft.arc;
       currentHarmonicStyle = normalizeHarmonicStyle(draft.harmonicStyle);
@@ -411,17 +432,30 @@ export function createPlannerSession(
         if (uri !== pinnedStart && uri !== pinnedEnd && byUri.has(uri)) locked.add(uri);
       }
       excludeOutliers = Boolean(draft.excludeOutliers);
-      if (draft.manual || matched.length >= 2) {
-        const placedSet = new Set(matched.map((t) => t.uri));
-        const remainder =
-          !excludeOutliers && currentTargetMinutes == null
-            ? pool.filter((t) => !placedSet.has(t.uri))
-            : [];
-        order = [...matched, ...remainder];
-        manual = Boolean(draft.manual);
-      } else {
-        sequence();
-      }
+      const placedSet = new Set(matched.map((t) => t.uri));
+      const missing = pool.filter((t) => !placedSet.has(t.uri));
+      const skipped = Array.isArray(draft.excludedUris)
+        ? draft.excludedUris
+        : currentTargetMinutes == null
+          ? missing.map((t) => t.uri)
+          : [];
+      excludedUris = new Set(
+        excludeOutliers
+          ? skipped.filter((uri) => byUri.has(uri) && !placedSet.has(uri) && !isHeld(uri))
+          : [],
+      );
+      const remainder =
+        currentTargetMinutes == null ? missing.filter((t) => !excludedUris.has(t.uri)) : [];
+      order = matched.slice();
+      // New arrivals belong before a pinned closer.
+      const end = pinnedEnd && matched.at(-1)?.uri === pinnedEnd ? order.pop() : null;
+      order.push(...remainder);
+      if (end) order.push(end);
+      subsetExcludedCount = currentTargetMinutes == null ? 0 : missing.length - excludedUris.size;
+      overBudgetFloor =
+        currentTargetMinutes != null &&
+        estimateSetDurationMs(order.filter((t) => isHeld(t.uri))) > currentTargetMinutes * 60000;
+      manual = Boolean(draft.manual);
       return snapshot();
     },
   };

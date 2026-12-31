@@ -39,6 +39,28 @@ many tracks match.
 
 ![The compatible-key filter dimming tracks that clash with 8A](img/filter.png)
 
+### Transition Radio
+
+Right-click a Spotify track and choose **Find transitions**. When both songs are in memory, the
+menu shows how well **Now Playing → selected song** fits. The drawer checks that pair independently
+of the playlist and explains the key movement, tempo change, half- or double-time match and any
+meter warning. Opening it leaves playback and the queue alone.
+
+- **Into this song** ranks possible openers. **After this song** ranks what could follow.
+  Direction matters. A two-step lift on the Camelot wheel becomes a two-step drop in reverse.
+- **Ideal** means the same key, a relative key or one step on the wheel, within 2% tempo after
+  half/double adjustment, with matching known meters and no conflicting analyses. **Compatible**
+  covers other clean mixes within 6%. **Workable** calls for a listen. A **Clash** may show a
+  bridge that fits both sides. Missing key or tempo data gives **Unknown**.
+- **Find in** starts with this list. You can choose all locally analyzed tracks, Liked Songs, a
+  playlist or Spotify Song Radio when available. Other playlists and Liked Songs use up to 2,000
+  recent tracks each. Song Radio requests the selected song’s station only when you choose it.
+- **Hear mix** plays the outgoing track’s outro and cuts to the incoming track’s estimated drop
+  in Spotify. **Queue** adds one song. **Queue both** adds the bridge followed by the selected song.
+  **Explore** uses a match as the new reference, and **Back** returns to the previous song.
+
+![Transition Radio comparing Now Playing with the selected track and ranking songs that lead into it](img/transition-radio.png)
+
 ### Build a set
 
 Right-click a track → **Build a set from this track** opens a side panel that ranks the rest of the
@@ -71,7 +93,8 @@ playlist** button applies the planned order in place after an inline confirmatio
 unanalyzed items moving to the end), keeps track `added_at` metadata intact, supports cancelling
 mid-run, and records a local undo snapshot so **Undo reorder** can restore the previous order (or
 save it as a backup playlist if the playlist changed in the meantime). Tracks Spotify has no key or
-BPM for cannot be placed; the panel says how many were left out and which.
+BPM for cannot be placed. The panel lists them. Large sets run in a background worker when the
+client supports it. A partial playlist can be previewed but cannot be reordered in place.
 
 ### Now playing and what's next
 
@@ -133,7 +156,7 @@ Profile menu → **Diaton settings**. Changes apply straight away, with no reloa
 | ---------------- | ---------------------------------------------------------------------------------------------------------------------------- |
 | Display & Fields | Live badge preview, column/Now Playing layout, badge style, key/BPM/pitch tolerance, popover, and metadata fields            |
 | Downloads        | Local helper checklist (and updates), download format (Hi-Res FLAC / 16-bit FLAC / AIFF / WAV / MP3 / AAC), recent downloads |
-| Status & Reset   | Key-data health status, **Copy diagnostics** for bug reports, clear cached track data, reset settings                        |
+| Status & Reset   | Key-data health, **Copy diagnostics**, clear cached data while keeping manual key and BPM edits, reset settings              |
 
 With the local helper, files are written straight into `~/Music/Diaton` (change it with
 `diaton-helper setup --dir`), and recent downloads have a **Show** button that opens the folder.
@@ -200,7 +223,8 @@ headless Chrome capture each scene. Set `CHROME=/path/to/chrome` if Chrome is no
 │   │   └── format.ts       guarded labels: never "0 BPM" or "undefined"
 │   ├── tracklist/          the column, its header, the filter, grid fitting
 │   ├── player/nowPlaying.ts  the player-bar card and Next Up
-│   ├── setbuilder/         set builder, set planner, plannerSession, rowDrag, spotifyActions, exports
+│   ├── transition/         Transition Radio, track sources and directional rankings
+│   ├── setbuilder/         set builder, set planner and worker, rowDrag, spotifyActions, exports
 │   ├── download/           right-click download menu, progress queue, and folder picker (idb)
 │   ├── ui/                 tokens, styles, icons, chip, popover (@floating-ui/dom), settings/
 │   ├── types/              official Spicetify globals.d.ts + local module declarations

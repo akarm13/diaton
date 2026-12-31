@@ -1,7 +1,7 @@
 /**
  * Headless Chrome E2E UI smoke test across Diaton's real shipping components (`showcase/scene.ts`).
  *
- * Bundles `showcase/scene.ts` with the production esbuild CSS/JSX configuration, renders five
+ * Bundles `showcase/scene.ts` with the production esbuild CSS/JSX configuration, renders
  * interactive scenes in headless Chromium (`--dump-dom`), and verifies `data-ready="true"`, zero
  * uncaught `data-error`, and scene-specific DOM contracts.
  */
@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import esbuild from 'esbuild';
+import { plannerWorker } from './planner-worker.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, '..');
@@ -49,6 +50,7 @@ await esbuild.build({
   jsxFactory: '__diatonH',
   jsxFragment: '__diatonFrag',
   plugins: [
+    plannerWorker,
     {
       name: 'diaton-css-text',
       setup(build) {
@@ -91,6 +93,20 @@ const CHECKS = [
     verify(html) {
       assert.match(html, /class="[^"]*crate-dimmed[^"]*"/, 'filter dims clashing rows');
       assert.match(html, /data-filter-active="true"/, 'column header marks active filter');
+    },
+  },
+  {
+    scene: 'radio',
+    verify(html) {
+      assert.match(
+        html,
+        /class="crate-radio__pair"/,
+        'Radio compares Now Playing with the selected track',
+      );
+      assert.match(html, /data-verdict="Ideal"/, 'A close harmonic pair earns Ideal');
+      assert.match(html, /class="crate-radio__result"/, 'Ranked alternatives render');
+      assert.match(html, /Into this song/);
+      assert.match(html, /After this song/);
     },
   },
   {

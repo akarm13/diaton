@@ -9,6 +9,7 @@ import {
   MAX_MEMORY_ENTRIES,
   NEGATIVE_TTL_MS,
   clearAllCache,
+  clearTrackManualOverride,
   getMemoryCacheSize,
   getNegativeMiss,
   hasActiveNegativeMiss,
@@ -18,8 +19,10 @@ import {
   migrateLegacyIdb,
   migrateLocalStorage,
   onCacheCleared,
+  readAnalyzedTracks,
   roundTempo,
   setMemoryCacheLimit,
+  setTrackManualOverride,
   setNegativeMiss,
   trackDb,
 } from '../src/data/trackCache.ts';
@@ -67,6 +70,7 @@ function createFakeIndexedDB({ databases = {}, failOpensRemaining = 0 } = {}) {
         return stores[storeName];
       },
       transaction: (storeNames) => {
+        let walking = false;
         const tx = {
           oncomplete: null,
           onerror: null,
@@ -80,6 +84,25 @@ function createFakeIndexedDB({ databases = {}, failOpensRemaining = 0 } = {}) {
                   r.result = store.rows.get(key);
                   r.onsuccess?.({ target: r });
                 }),
+              openCursor: () => {
+                walking = true;
+                const rows = store.rows.values();
+                return makeReq((req) => {
+                  const step = () => {
+                    const next = rows.next();
+                    req.result = next.done
+                      ? null
+                      : {
+                          value: next.value,
+                          delete: () => store.rows.delete(next.value.id),
+                          continue: () => queueMicrotask(step),
+                        };
+                    req.onsuccess?.({ target: req });
+                    if (next.done) tx.oncomplete?.({ target: tx });
+                  };
+                  step();
+                });
+              },
               getAll: () =>
                 makeReq((r) => {
                   r.result = Array.from(store.rows.values());
@@ -105,7 +128,9 @@ function createFakeIndexedDB({ databases = {}, failOpensRemaining = 0 } = {}) {
             };
           },
         };
-        queueMicrotask(() => tx.oncomplete?.({ target: tx }));
+        queueMicrotask(() => {
+          if (!walking) tx.oncomplete?.({ target: tx });
+        });
         return tx;
       },
       close: () => {},
@@ -386,6 +411,39 @@ test('migrateLocalStorage preserves release year as string and cleans key after 
   const loaded = await idb.get('leg1');
   assert.equal(loaded.release_date, '2021');
   assert.equal(loaded.tempo, 124);
+});
+
+test('Clear keeps manual corrections in memory and on disk, including evicted tracks', async (t) => {
+  const old = globalThis.indexedDB;
+  idb.reset();
+  globalThis.indexedDB = createFakeIndexedDB();
+  t.after(() => {
+    delete trackDb.manual;
+    idb.reset();
+    globalThis.indexedDB = old;
+  });
+  await setTrackManualOverride('manual', { tempo: 122 });
+  await setTrackManualOverride('evicted', { key: 9, mode: 0 });
+  delete trackDb.evicted;
+  await clearAllCache();
+  assert.equal(trackDb.manual.tempo, 122);
+  assert.equal((await idb.get('manual')).tempo, 122);
+  assert.equal((await idb.get('evicted')).key, 9);
+  await idb.setMany([{ id: 'miss', val: { source: 'none' } }]);
+  const rows = await readAnalyzedTracks(new AbortController().signal);
+  assert.equal(rows.filter((t) => t.id === 'manual').length, 1);
+  assert.equal(rows.find((t) => t.id === 'evicted')?.info.key, 9);
+  assert.equal(
+    rows.some((t) => t.id === 'miss'),
+    false,
+  );
+  assert.equal(trackDb.evicted, undefined);
+  await setTrackManualOverride('evicted', { tempo: 125 });
+  assert.equal(trackDb.evicted.key, 9);
+  delete trackDb.evicted;
+  assert.equal(await clearTrackManualOverride('evicted'), null);
+  assert.equal(await idb.get('evicted'), null);
+  await assert.rejects(readAnalyzedTracks(AbortSignal.abort()), { name: 'AbortError' });
 });
 
 test('clearAllCache empties memory, negative cache, IDB, and invokes registered clear hooks', async (t) => {

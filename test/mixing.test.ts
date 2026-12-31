@@ -59,6 +59,20 @@ test('mixScore orders DJ harmonic moves cleanly', () => {
   assert.equal(mixScore('08A', '8A'), 1);
 });
 
+test('exact pitch limits are inclusive in both directions and missing tempo is unknown', () => {
+  const track = (tempo) => ({ camelot: '8A', tempo });
+  for (const delta of [-8, -6, -3, 3, 6, 8]) {
+    assert.equal(pitchPercent(100, 100 + delta), delta);
+    assert.equal(
+      assessTransition(track(100), track(100 + delta)).level,
+      Math.abs(delta) <= 6 ? 'great' : 'ok',
+    );
+  }
+  assert.equal(assessTransition(track(100), track(108.01)).level, 'clash');
+  assert.equal(assessTransition(track(null), track(128)).level, 'unknown');
+  assert.equal(assessTransition(track(100), track(null)).level, 'unknown');
+});
+
 test('unknown keys never score', () => {
   assert.equal(mixScore(null, '8A'), 0);
   assert.equal(mixScore('8A', undefined), 0);

@@ -1,6 +1,12 @@
-import { assessTransition, describeMove, mixableSet, pitchPercent } from '../music/mixing.ts';
+import {
+  assessTransition,
+  meterOf,
+  mixableSet,
+  pitchPercent,
+  transitionRank,
+} from '../music/mixing.ts';
 import { tempoFactorTag } from '../music/theory.ts';
-import { pairScore } from './sequencer.ts';
+import { artistPenalty } from './sequencer.ts';
 
 /**
  * Pure stateful Set Builder session:
@@ -52,7 +58,7 @@ export function formatPitchDelta(fromTempo?: number | null, toTempo?: number | n
   return `${sign}${Math.abs(rounded)}%${tempoFactorTag(assessment.tempoFactor)}`;
 }
 
-function lowerBound(arr: Float64Array, target: number): number {
+function lowerBound(arr: number[], target: number): number {
   let lo = 0;
   let hi = arr.length;
   while (lo < hi) {
@@ -63,7 +69,7 @@ function lowerBound(arr: Float64Array, target: number): number {
   return lo;
 }
 
-function upperBound(arr: Float64Array, target: number): number {
+function upperBound(arr: number[], target: number): number {
   let lo = 0;
   let hi = arr.length;
   while (lo < hi) {
@@ -79,23 +85,18 @@ function upperBound(arr: Float64Array, target: number): number {
  * onward mixes (`mixesWith` + `±6%` across `1× / 2× / 0.5×`) takes ~O(log N) per candidate.
  */
 function buildOnwardIndex(candidates: any[]) {
-  const rawBuckets = new Map<string, number[]>();
+  const buckets = new Map<string, Map<number | null, number[]>>();
   for (const c of candidates) {
-    const code = typeof c?.camelot === 'string' ? c.camelot : '';
-    const tempo = c?.tempo;
-    if (!code || typeof tempo !== 'number' || !Number.isFinite(tempo) || tempo <= 0) continue;
-    let bucket = rawBuckets.get(code);
-    if (!bucket) {
-      bucket = [];
-      rawBuckets.set(code, bucket);
-    }
-    bucket.push(tempo);
+    if (!c?.camelot || !Number.isFinite(c.tempo) || c.tempo <= 0) continue;
+    const meter = meterOf(c);
+    let meters = buckets.get(c.camelot);
+    if (!meters) buckets.set(c.camelot, (meters = new Map()));
+    let values = meters.get(meter);
+    if (!values) meters.set(meter, (values = []));
+    values.push(c.tempo);
   }
-
-  const buckets = new Map<string, Float64Array>();
-  for (const [code, list] of rawBuckets) {
-    list.sort((a, b) => a - b);
-    buckets.set(code, Float64Array.from(list));
+  for (const meters of buckets.values()) {
+    for (const values of meters.values()) values.sort((a, b) => a - b);
   }
 
   return function countCleanOnward(candidate: any): number {
@@ -109,29 +110,22 @@ function buildOnwardIndex(candidates: any[]) {
     const minEffective = tempo * (1 - CLEAN_PITCH_PCT / 100) - 1e-9;
     const maxEffective = tempo * (1 + CLEAN_PITCH_PCT / 100) + 1e-9;
 
+    const meter = meterOf(candidate);
     let total = 0;
     for (const targetCode of compatCodes) {
       if (!targetCode) continue;
-      const arr = buckets.get(targetCode);
-      if (!arr || arr.length === 0) continue;
-
-      // Ranges for 1x, 2x (half-time ~64 vs 128), and 0.5x (double-time ~256 vs 128) are disjoint
-      // whenever CLEAN_PITCH_PCT < 33%, so summing binary-search ranges never double-counts.
-      for (const factor of TEMPO_FACTORS) {
-        const lo = lowerBound(arr, minEffective / factor);
-        const hi = upperBound(arr, maxEffective / factor);
-        if (hi > lo) total += hi - lo;
-      }
-
-      // Exclude the candidate itself from its own same-key 1x bucket.
-      if (targetCode === code) {
-        const selfLo = lowerBound(arr, tempo - 1e-9);
-        const selfHi = upperBound(arr, tempo + 1e-9);
-        if (selfHi > selfLo) total -= 1;
+      const meters = buckets.get(targetCode);
+      if (!meters) continue;
+      for (const [other, arr] of meters) {
+        if (meter != null && other != null && meter !== other) continue;
+        // Disjoint windows, so half/double time never double-counts a track.
+        for (const factor of TEMPO_FACTORS) {
+          total += upperBound(arr, maxEffective / factor) - lowerBound(arr, minEffective / factor);
+        }
       }
     }
-
-    return Math.max(0, total);
+    // The candidate always appears in its own 1x bucket.
+    return Math.max(0, total - 1);
   };
 }
 
@@ -144,6 +138,7 @@ interface HistoryEntry {
 
 export interface SuggestionQueryOptions {
   query?: string;
+  swapIndex?: number | null;
   filters?: Iterable<SuggestFilterId> | SuggestFilterId[] | null;
 }
 
@@ -160,6 +155,14 @@ export function createBuilderSession(
   let branchUri: string | null = null;
   const activeFilters = new Set<SuggestFilterId>();
   const history: HistoryEntry[] = [];
+  type Ranked = {
+    candidate: any;
+    score: number;
+    onwardCount: number;
+    rank: number;
+    search: string;
+  };
+  let cached: { previous: any; next: any; bias: BuilderBias; scores: Ranked[] } | null = null;
 
   const visitedSet = () => new Set(picked.map((track) => track.uri));
   const unpicked = () => {
@@ -179,6 +182,7 @@ export function createBuilderSession(
   };
 
   const recordHistory = (undoneTrack: any = null, queuedUriToRemove: string | null = null) => {
+    cached = null;
     history.push({
       picked: picked.slice(),
       branchUri,
@@ -187,42 +191,105 @@ export function createBuilderSession(
     });
   };
 
-  const matchesQuickFilters = (
-    current: any,
-    candidate: any,
-    onwardCount: number,
-    filterSet: ReadonlySet<SuggestFilterId>,
-  ): boolean => {
-    if (filterSet.size === 0) return true;
+  function neighbors(swapIndex?: number | null) {
+    if (swapIndex != null && picked[swapIndex] && picked.length > 1) {
+      return { previous: picked[swapIndex - 1], next: picked[swapIndex + 1] };
+    }
+    const idx = resolveAnchorIndex();
+    return { previous: picked[idx], next: picked[idx + 1] };
+  }
 
-    if (filterSet.has('same-key') && candidate.camelot !== current.camelot) {
-      return false;
+  // Scores depend on the two neighbors, the bias and the set of available tracks.
+  // Keep just the last ranking so typing, paging and toggling filters don't rescore the pool.
+  const scorePool = (previous, next) => {
+    if (cached && cached.previous === previous && cached.next === next && cached.bias === bias)
+      return cached.scores;
+    const candidates = unpicked();
+    const guard = candidates.length >= DEAD_END_MIN_POOL && !next;
+    const countOnward = buildOnwardIndex(candidates);
+    const scores: Ranked[] = [];
+    for (const candidate of candidates) {
+      const from = previous ?? candidate;
+      const to = previous ? candidate : next;
+      const left = assessTransition(from, to, { bias });
+      const right = previous && next ? assessTransition(candidate, next, { bias }) : null;
+      const rank = Math.min(transitionRank(left.level), transitionRank(right?.level ?? left.level));
+      const onwardCount = countOnward(candidate);
+      let score = left.score - artistPenalty(from, to);
+      if (right) score = 0.6 * score + 0.4 * (right.score - artistPenalty(candidate, next));
+      if (guard && onwardCount < 2)
+        score -= onwardCount === 0 ? DEAD_END_ZERO_PENALTY : DEAD_END_ONE_PENALTY;
+      const search = [candidate.title, candidate.artist, candidate.camelot].join(' ').toLowerCase();
+      scores.push({ candidate, score, onwardCount, rank, search });
     }
-    if (filterSet.has('has-exits') && onwardCount <= 0) {
-      return false;
-    }
-    if (filterSet.has('energy-up')) {
-      if (
-        typeof candidate.energy !== 'number' ||
-        !Number.isFinite(candidate.energy) ||
-        (typeof current.energy === 'number' &&
-          Number.isFinite(current.energy) &&
-          candidate.energy <= current.energy)
-      ) {
-        return false;
-      }
-    }
-    if (filterSet.has('tight-bpm')) {
-      const pct = pitchPercent(current.tempo, candidate.tempo);
-      if (pct == null || Math.abs(pct) > 3) return false;
-    }
-    if (filterSet.has('clean')) {
-      if (assessTransition(current, candidate).level !== 'great') return false;
-    }
-    return true;
+    scores.sort((a, b) => b.rank - a.rank || b.score - a.score);
+    cached = { previous, next, bias, scores };
+    return scores;
+  };
+
+  const tight = (a, b) => Math.abs(pitchPercent(a.tempo, b.tempo) ?? Infinity) <= 3;
+  const rank = (input: string | SuggestionQueryOptions = '') => {
+    const { q, filterSet } = normalizeQueryOptions(input, activeFilters);
+    const { previous, next } = neighbors(typeof input === 'string' ? null : input?.swapIndex);
+    if (!previous && !next) return { rows: [], total: 0, totalUnpicked: 0 };
+    const scores = scorePool(previous, next);
+    const guard = scores.length >= DEAD_END_MIN_POOL && !next;
+    const scored =
+      !q && !filterSet.size
+        ? scores
+        : scores.filter(({ candidate, rank, onwardCount, search }) => {
+            if (q && !search.includes(q)) return false;
+            if (filterSet.has('clean') && rank < transitionRank('great')) return false;
+            if (filterSet.has('has-exits') && onwardCount === 0) return false;
+            // Inserts and replacements must qualify on both new transitions. An opener has only a right side.
+            const from = previous ?? candidate;
+            const to = previous ? candidate : next;
+            if (
+              filterSet.has('energy-up') &&
+              !(
+                Number.isFinite(from.energy) &&
+                Number.isFinite(to.energy) &&
+                to.energy > from.energy
+              )
+            )
+              return false;
+            if (
+              filterSet.has('same-key') &&
+              (from.camelot !== to.camelot || (next && candidate.camelot !== next.camelot))
+            )
+              return false;
+            if (
+              filterSet.has('tight-bpm') &&
+              (!tight(from, to) || (previous && next && !tight(candidate, next)))
+            )
+              return false;
+            return true;
+          });
+    const rows = scored.slice(0, shown).map(({ candidate, score, onwardCount, rank }) => {
+      const from = previous ?? candidate;
+      const to = previous ? candidate : next;
+      const fit = assessTransition(from, to);
+      const right = previous && next ? assessTransition(candidate, next) : null;
+      return {
+        ...candidate,
+        score,
+        rank,
+        onwardCount,
+        isDeadEnd: guard && onwardCount === 0,
+        move: fit.move,
+        level: fit.level,
+        pitch: formatPitchDelta(from.tempo, to.tempo),
+        nextFit: right
+          ? { level: right.level, move: right.move, targetCamelot: next.camelot }
+          : null,
+      };
+    });
+    return { rows, total: scored.length, totalUnpicked: scores.length };
   };
 
   return {
+    neighbors,
+    suggestionPage: rank,
     getPicked() {
       return picked.slice();
     },
@@ -291,6 +358,7 @@ export function createBuilderSession(
     },
     /** Rank a different set of candidates (or combined multi-crate pool). The set so far is untouched. */
     setPool(candidates: any[] | null | undefined) {
+      cached = null;
       pool = Array.isArray(candidates) ? candidates.slice() : [];
       shown = maxSuggestions;
     },
@@ -371,6 +439,7 @@ export function createBuilderSession(
     undo() {
       const entry = history.pop();
       if (!entry) return null;
+      cached = null;
       const currentSnapshot = picked.slice();
       picked.length = 0;
       picked.push(...entry.picked);
@@ -404,13 +473,13 @@ export function createBuilderSession(
     },
     restoreDraft(tracks: any[], nextBias?: string) {
       if (!Array.isArray(tracks) || tracks.length < 2) return false;
-      const deduped: any[] = [];
+      const byUri = new Map<string, any>();
       for (const track of tracks) {
-        if (track?.uri && !deduped.some((p) => p.uri === track.uri)) {
-          deduped.push(track);
-        }
+        if (track?.uri && !byUri.has(track.uri)) byUri.set(track.uri, track);
       }
+      const deduped = Array.from(byUri.values());
       if (deduped.length < 2) return false;
+      cached = null;
       picked.length = 0;
       picked.push(...deduped);
       history.length = 0;
@@ -425,91 +494,18 @@ export function createBuilderSession(
     unpickedCount() {
       return picked.length > 0 ? unpicked().length : 0;
     },
-    /** How many candidates match the current query + quick filter pills, shown or not. */
-    suggestionCount(queryOrOptions: string | SuggestionQueryOptions = '') {
-      if (picked.length === 0) return 0;
-      const current = this.currentAnchor();
-      if (!current) return 0;
-      const allUnpicked = unpicked();
-      const { q, filterSet } = normalizeQueryOptions(queryOrOptions, activeFilters);
-      if (!q && filterSet.size === 0) return allUnpicked.length;
-      const countOnward = buildOnwardIndex(allUnpicked);
-      let matched = 0;
-      for (const candidate of allUnpicked) {
-        if (q) {
-          const hay =
-            `${candidate.title || ''} ${candidate.artist || ''} ${candidate.camelot || ''}`.toLowerCase();
-          if (!hay.includes(q)) continue;
-        }
-        const onward = filterSet.has('has-exits') ? countOnward(candidate) : 0;
-        if (!matchesQuickFilters(current, candidate, onward, filterSet)) continue;
-        matched += 1;
-      }
-      return matched;
+    suggestionCount(input: string | SuggestionQueryOptions = '') {
+      return rank(input).total;
     },
-    /** How many more `showMore()` would reveal: a full step, or whatever is left. */
-    moreCount(queryOrOptions: string | SuggestionQueryOptions = '') {
-      return Math.max(0, Math.min(maxSuggestions, this.suggestionCount(queryOrOptions) - shown));
+    moreCount(input: string | SuggestionQueryOptions = '') {
+      return Math.max(0, Math.min(maxSuggestions, rank(input).total - shown));
     },
-    showMore(queryOrOptions: string | SuggestionQueryOptions = '') {
-      if (this.moreCount(queryOrOptions) > 0) shown += maxSuggestions;
+    showMore(input: string | SuggestionQueryOptions = '', total = rank(input).total) {
+      if (total > shown) shown += maxSuggestions;
       return shown;
     },
-    suggestions(queryOrOptions: string | SuggestionQueryOptions = '') {
-      const current = this.currentAnchor();
-      if (!current) return [];
-      const next = this.nextNeighbor();
-
-      const allUnpicked = unpicked();
-      const applyDeadEndGuard = allUnpicked.length >= DEAD_END_MIN_POOL;
-      const countOnward = buildOnwardIndex(allUnpicked);
-      const { q, filterSet } = normalizeQueryOptions(queryOrOptions, activeFilters);
-
-      const scored: Array<{ candidate: any; score: number; onwardCount: number }> = [];
-      for (const candidate of allUnpicked) {
-        if (q) {
-          const hay =
-            `${candidate.title || ''} ${candidate.artist || ''} ${candidate.camelot || ''}`.toLowerCase();
-          if (!hay.includes(q)) continue;
-        }
-        const onwardCount = countOnward(candidate);
-        if (!matchesQuickFilters(current, candidate, onwardCount, filterSet)) continue;
-
-        let score = next
-          ? 0.6 * pairScore(current, candidate, { bias }) +
-            0.4 * pairScore(candidate, next, { bias })
-          : pairScore(current, candidate, { bias });
-
-        if (applyDeadEndGuard && !next) {
-          if (onwardCount === 0) score -= DEAD_END_ZERO_PENALTY;
-          else if (onwardCount === 1) score -= DEAD_END_ONE_PENALTY;
-        }
-
-        scored.push({ candidate, score, onwardCount });
-      }
-
-      scored.sort((a, b) => b.score - a.score);
-
-      return scored.slice(0, shown).map(({ candidate, score, onwardCount }) => {
-        const outgoing = assessTransition(current, candidate);
-        const incomingNext = next ? assessTransition(candidate, next) : null;
-        return {
-          ...candidate,
-          score,
-          onwardCount,
-          isDeadEnd: applyDeadEndGuard && onwardCount === 0,
-          move: describeMove(current.camelot, candidate.camelot),
-          level: outgoing.level,
-          pitch: formatPitchDelta(current.tempo, candidate.tempo),
-          nextFit: incomingNext
-            ? {
-                level: incomingNext.level,
-                move: describeMove(candidate.camelot, next.camelot),
-                targetCamelot: next.camelot,
-              }
-            : null,
-        };
-      });
+    suggestions(input: string | SuggestionQueryOptions = '') {
+      return rank(input).rows;
     },
   };
 }

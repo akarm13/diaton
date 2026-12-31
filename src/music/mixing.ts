@@ -7,7 +7,8 @@
 
 import { camelotFromKey, compatibleKeys, normalizeCamelot, tempoFactorTag } from './theory.ts';
 
-const TEMPO_FACTORS = [1, 2, 0.5];
+// Log-distance midpoints between 0.5×, 1× and 2×. Keep 1× for ties.
+const TEMPO_FACTOR_BOUNDARY = 2 ** (0.5 + 5e-13);
 const HALF_DOUBLE_PENALTY = 0.96;
 const TIME_SIGNATURE_PENALTY = 0.12;
 
@@ -35,24 +36,14 @@ function validBpm(bpm) {
 function matchTempo(aBpm, bBpm) {
   if (!validBpm(aBpm) || !validBpm(bBpm)) return null;
 
-  let bestFactor = 1;
-  let bestRatio = bBpm / aBpm;
-  let bestLogDist = Math.abs(Math.log2(bestRatio));
-
-  for (const factor of TEMPO_FACTORS) {
-    const ratio = (bBpm * factor) / aBpm;
-    const logDist = Math.abs(Math.log2(ratio));
-    if (logDist < bestLogDist - 1e-12) {
-      bestLogDist = logDist;
-      bestFactor = factor;
-      bestRatio = ratio;
-    }
-  }
-
+  const raw = bBpm / aBpm;
+  const bestFactor = raw > TEMPO_FACTOR_BOUNDARY ? 0.5 : raw < 1 / TEMPO_FACTOR_BOUNDARY ? 2 : 1;
+  const bestRatio = raw * bestFactor;
   return {
     factor: bestFactor,
     ratio: bestRatio,
-    pitchPct: (bestRatio - 1) * 100,
+    // Remove floating-point noise at inclusive boundaries (e.g. 106 / 100 gives 6.000000000000005%).
+    pitchPct: Math.round((bestRatio - 1) * 1e12) / 1e10,
   };
 }
 
@@ -155,7 +146,9 @@ function tempoScore(fromTempo, toTempo, { pitchWindow = 6, maxPitch = 10 }: any 
 
   const absPct = Math.abs(match.pitchPct);
   let score = 0;
-  if (absPct <= pitchWindow) {
+  if (absPct === 0) {
+    score = 1;
+  } else if (absPct <= pitchWindow) {
     // 1.0 at 0% down to 0.35 at the ~1-semitone (±6%) threshold.
     score = 1 - 0.65 * (absPct / pitchWindow);
   } else if (absPct < maxPitch) {
@@ -198,7 +191,7 @@ export function energyScore(fromEnergy, toEnergy, bias) {
 }
 
 /** A track's time signature as a whole number of beats, or null when Spotify gave none. */
-function meterOf(track) {
+export function meterOf(track) {
   const raw = track?.time_signature ?? track?.timeSignature;
   return typeof raw === 'number' && Number.isFinite(raw) && raw > 0 ? Math.round(raw) : null;
 }
@@ -353,31 +346,35 @@ export function describeMove(fromCode, toCode) {
 /**
  * Full transition assessment between two tracks for Now Playing ("Next Up") and Set Planner seams.
  */
-export function assessTransition(from, to) {
+export function assessTransition(
+  from,
+  to,
+  { bias = 'steady', detailed = false }: { bias?: string; detailed?: boolean } = {},
+) {
   const fromCode = resolveCamelot(from);
   const toCode = resolveCamelot(to);
   const move = describeMove(fromCode, toCode);
   const tempoMatch = matchTempo(from?.tempo, to?.tempo);
   const pitchPct = tempoMatch ? Math.round(tempoMatch.pitchPct * 10) / 10 : null;
   const tempoFactor = tempoMatch ? tempoMatch.factor : null;
-  const score = suggestScore(from, to);
+  const score = suggestScore(from, to, { bias });
 
   let level;
   // What to look at: the key, the tempo, or the meter. Set on every clash, and on a transition
   // that is only held back by its meter.
   let reason: 'key' | 'tempo' | 'meter' | null = null;
   const meterMismatch = hasTimeSignatureMismatch(from, to);
-  if (!fromCode || !toCode) {
+  if (!fromCode || !toCode || !tempoMatch) {
     level = 'unknown';
   } else {
     const keyFit = mixScore(fromCode, toCode);
-    const absPct = tempoMatch ? Math.abs(tempoMatch.pitchPct) : 0;
+    const absPct = Math.abs(tempoMatch.pitchPct);
     // "Good mix" is exactly what the filter keeps and the popover lists under "Mixes with": the
     // same key, ±1, the relative and +2. A −2 drop ranks as high as +2 but is not on that list,
     // so it reads as workable here instead of being praised in Next Up and dimmed in the list.
-    const clean = mixesWith(fromCode, toCode) && (tempoMatch === null || absPct <= 6);
+    const clean = mixesWith(fromCode, toCode) && absPct <= 6;
 
-    if (keyFit < 0.45 || (tempoMatch !== null && absPct > 8)) {
+    if (keyFit < 0.45 || absPct > 8) {
       // A key or tempo that clashes is the thing to name, whatever the meter says.
       level = 'clash';
       reason = keyFit < 0.45 ? 'key' : 'tempo';
@@ -393,11 +390,12 @@ export function assessTransition(from, to) {
     }
   }
 
-  const parts = [move];
+  const parts = [detailed && (move === '+1' || move === '−1') ? move + ' on the wheel' : move];
+  if (!tempoMatch) parts.push('BPM unavailable');
   if (pitchPct !== null) {
     const sign = pitchPct > 0 ? '+' : '';
     const factorTag = tempoFactorTag(tempoFactor);
-    parts.push(`${sign}${pitchPct}%${factorTag}`);
+    parts.push(`${sign}${pitchPct}%${detailed ? ' tempo' : ''}${factorTag}`);
   }
   if (meterMismatch) {
     // Worded as something to check, not a fact: see the note on the meter above.
@@ -413,6 +411,11 @@ export function assessTransition(from, to) {
     tempoFactor,
     summary: parts.join(' · '),
   };
+}
+
+/** A weighted score breaks ties within a verdict. It cannot promote a clash above a clean mix. */
+export function transitionRank(level: string): number {
+  return level === 'great' ? 3 : level === 'ok' ? 2 : level === 'clash' ? 1 : 0;
 }
 
 const LEVEL_WORD = {

@@ -31,6 +31,7 @@ import { registerDownloadMenu } from './download/menu.ts';
 import { disposeDownloadProgress } from './download/progress.ts';
 import { clearFilter, initKeyFilter } from './tracklist/filter.ts';
 import { registerSetBuilderMenu } from './setbuilder/builder.tsx';
+import { registerTransitionRadioMenu } from './transition/radio.tsx';
 import { registerSetlistMenu } from './setbuilder/setlist.tsx';
 import { initTransitionRecorder } from './transition/recorder.ts';
 import { clearContextCache } from './spotify/contextTracks.ts';
@@ -62,11 +63,23 @@ export function tryOptional(label, fn) {
   }
 }
 
-const SCRIPT_SOURCE: 'local' | 'remote' =
-  typeof document !== 'undefined' &&
-  /^https?:\/\//i.test(String((document.currentScript as HTMLScriptElement | null)?.src || ''))
-    ? 'remote'
-    : 'local';
+/** Spotify resolves its local extensions/ scripts against an HTTPS origin. */
+export function scriptSource(src: string, origin: string): 'local' | 'remote' {
+  if (!/^https?:\/\//i.test(src)) return 'local';
+  try {
+    const url = new URL(src);
+    if (url.origin === origin && url.pathname.startsWith('/extensions/')) return 'local';
+  } catch {}
+  return 'remote';
+}
+
+const SCRIPT_SOURCE =
+  typeof document === 'undefined'
+    ? 'local'
+    : scriptSource(
+        (document.currentScript as HTMLScriptElement | null)?.src ?? '',
+        document.location?.origin ?? '',
+      );
 
 /**
  * Skip startup if a newer version of Diaton is already active, or if a remote Marketplace copy
@@ -128,6 +141,21 @@ async function start() {
     if (typeof fn === 'function') disposers.push(fn as () => void);
   };
 
+  // A second copy may load while the database is still opening. Let it release
+  // the early listeners, and prevent the previous instance from registering menus later.
+  const dispose = () => {
+    while (disposers.length) {
+      try {
+        disposers.pop()?.();
+      } catch {}
+    }
+    if (window.__crateDispose === dispose) {
+      delete window.__crateDispose;
+      delete window.__crateVersion;
+      delete window.__crateSource;
+    }
+  };
+  window.__crateDispose = dispose;
   loadConfig();
   initStyles();
   registerDispose(tryOptional('key filter', () => initKeyFilter()));
@@ -150,6 +178,7 @@ async function start() {
     initProductState(),
   ]);
 
+  if (window.__crateDispose !== dispose) return;
   // The menus and the Now Playing widget are extras: none of them may stop the column from loading.
   tryOptional('settings menu', () => {
     const settingsMenu = new Spicetify.Menu.Item('Diaton settings', false, openSettings, MENU_ICON);
@@ -157,6 +186,7 @@ async function start() {
     registerDispose(() => settingsMenu.deregister?.());
   });
   registerDispose(tryOptional('download menu', () => registerDownloadMenu()));
+  registerDispose(tryOptional('transition radio', () => registerTransitionRadioMenu()));
   registerDispose(tryOptional('set builder menu', () => registerSetBuilderMenu()));
   registerDispose(tryOptional('setlist menu', () => registerSetlistMenu()));
   registerDispose(tryOptional('transition recorder', () => initTransitionRecorder()));
@@ -347,23 +377,15 @@ async function start() {
   bodyObserver.observe(document.body, { childList: true, subtree: true });
   registerDispose(() => bodyObserver.disconnect());
 
-  window.__crateDispose = () => {
-    delete window.__crateVersion;
-    delete window.__crateSource;
-    cancelTrackInfoQueue();
-    disposeDownloadProgress();
-    disposeKeyPopover();
-    disposeHeaderPopover();
-    unmountNowPlaying();
-    resetColumnState();
+  registerDispose(() => GridCoordinator.cleanup());
+  registerDispose(() => {
     listWatches.forEach((watch) => watch.stop());
     listWatches.clear();
-    GridCoordinator.cleanup();
-    while (disposers.length > 0) {
-      const fn = disposers.pop();
-      try {
-        fn?.();
-      } catch {}
-    }
-  };
+  });
+  registerDispose(resetColumnState);
+  registerDispose(unmountNowPlaying);
+  registerDispose(disposeHeaderPopover);
+  registerDispose(disposeKeyPopover);
+  registerDispose(disposeDownloadProgress);
+  registerDispose(cancelTrackInfoQueue);
 }

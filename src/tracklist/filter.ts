@@ -193,7 +193,8 @@ export function toggleFilter(code, options: any = {}) {
     return;
   }
 
-  const nextTempo = normalizeTempo(options.tempo);
+  const window = Number(options.pitchWindow ?? configuredPitchWindow());
+  const nextTempo = window === 0 ? null : normalizeTempo(options.tempo);
   if (!matchNowPlaying && activeCode === normalized && activeTempo === nextTempo) {
     clearFilter();
   } else {

@@ -8,7 +8,10 @@
  */
 
 import { getTrackInfoBatch } from './metadata.ts';
-import { parseTrackId } from './uri.ts';
+import { isTrackUri, parseTrackId } from './uri.ts';
+import { buildRequestSignal, getExtendedMetadata, getSpotifyAuthHeaders } from './client.ts';
+import { decodeTrackDetails } from './decoders.ts';
+import { EXTENSION_KIND } from './protobuf.ts';
 import {
   hasActiveNegativeMiss,
   onCacheCleared,
@@ -311,11 +314,31 @@ export async function fetchTrackDetails(uris: string[], { signal }: any = {}) {
 
   const remaining = ids.filter((id) => !result.has(uriById.get(id)!));
   const cosmosGet = (globalThis as any).Spicetify?.CosmosAsync?.get;
-  if (remaining.length === 0 || typeof cosmosGet !== 'function') return result;
+  if (remaining.length === 0) return result;
 
   for (let i = 0; i < remaining.length; i += 50) {
     throwIfAborted(signal);
-    const chunk = remaining.slice(i, i + 50);
+    const batch = remaining.slice(i, i + 50);
+    // Desktop can supply a full page of names in one request even when the
+    // Web API's multi-track lookup is unavailable.
+    if ((globalThis as any).Spicetify?.Platform?.AuthorizationAPI) {
+      try {
+        const data = await getExtendedMetadata(
+          batch.map((id) => 'spotify:track:' + id),
+          EXTENSION_KIND.TRACK_V4,
+          { signal },
+        );
+        for (const { id, ...details } of decodeTrackDetails(data)) {
+          const uri = uriById.get(id);
+          if (uri && details.title) result.set(uri, details);
+        }
+      } catch {
+        // The Web API can still resolve missing names on older clients.
+      }
+      throwIfAborted(signal);
+    }
+    const chunk = batch.filter((id) => !result.has(uriById.get(id)!));
+    if (!chunk.length || typeof cosmosGet !== 'function') continue;
     try {
       const data = await cosmosGet(`https://api.spotify.com/v1/tracks?ids=${chunk.join(',')}`);
       for (const track of data?.tracks ?? []) {
@@ -336,6 +359,7 @@ export async function fetchTrackDetails(uris: string[], { signal }: any = {}) {
     } catch {
       // Non-fatal: keep whatever DOM metadata was already available.
     }
+    throwIfAborted(signal);
   }
   return result;
 }
@@ -414,8 +438,12 @@ export async function loadContextTracks({ onProgress, signal }: any = {}) {
   // Said outright, so a caller that needs the whole list (a count, say) never has to guess from the
   // shape of the tracks whether it got one. Not enumerable: the array still spreads and maps as-is.
   Object.defineProperty(enriched, 'renderedOnly', { value: renderedOnly });
+  Object.defineProperty(enriched, 'capped', { value: Boolean((tracks as any).capped) });
+  Object.defineProperty(enriched, 'total', { value: (tracks as any).total ?? tracks.length });
 
-  if (settled) cache = { key: pathname, tracks: enriched };
+  // Rendered rows change as the user scrolls. Never let a failed listing pin one viewport.
+  if (settled && !renderedOnly && !(tracks as any).capped)
+    cache = { key: pathname, tracks: enriched };
   return enriched;
 }
 
@@ -425,7 +453,7 @@ export async function loadContextTracks({ onProgress, signal }: any = {}) {
  * track came back with neither a record nor a "Spotify has nothing" marker: caching the list then
  * would keep it missing until the page changes, so only a settled list should be kept.
  */
-async function withTrackInfo(list, { onProgress, signal }: any = {}) {
+export async function withTrackInfo(list, { onProgress, signal }: any = {}) {
   // De-duplicate: the same track can appear twice in a playlist.
   const seen = new Set();
   const tracks = list.filter((track) => (seen.has(track.uri) ? false : seen.add(track.uri)));
@@ -566,7 +594,7 @@ export async function loadSourceTracks(
   Object.defineProperty(enriched, 'total', { value: tracks.total });
   Object.defineProperty(enriched, 'capped', { value: tracks.capped });
 
-  if (settled) {
+  if (settled && (!tracks.capped || tracks.length >= cap)) {
     sourceCache.set(uri, enriched);
     // Oldest out first: a Map keeps insertion order.
     while (sourceCache.size > MAX_CACHED_SOURCES) {
@@ -574,6 +602,39 @@ export async function loadSourceTracks(
     }
   }
   return enriched;
+}
+
+/** Optional Spotify Song Radio metadata. Only requested after selecting this source. */
+export async function loadSongRadioTracks(uri: string, signal: AbortSignal) {
+  if (!isTrackUri(uri)) throw new Error('Choose a Spotify track');
+  throwIfAborted(signal);
+  const request = buildRequestSignal(signal);
+  let playlist: string;
+  try {
+    const url =
+      'https://spclient.wg.spotify.com/inspiredby-mix/v2/seed_to_playlist/' +
+      uri +
+      '?response-format=json';
+    const response = await fetch(url, { headers: getSpotifyAuthHeaders(), signal: request.signal });
+    if (!response.ok) throw new Error('Song Radio unavailable');
+    const data = await response.json();
+    // Desktop returns {total, mediaItems: [{uri}]}. Keep legacy direct playlist
+    // fields as a fallback and never treat a track, station or URL as a playlist.
+    const items = Array.isArray(data?.mediaItems) ? data.mediaItems : [];
+    playlist = [
+      ...items.map((item) => item?.uri),
+      data?.playlist_uri,
+      data?.playlistUri,
+      data?.playlist?.uri,
+      data?.uri,
+    ].find((value) => typeof value === 'string' && /^spotify:playlist:[a-zA-Z0-9]+$/.test(value));
+    if (!playlist) {
+      throw new Error('No Song Radio playlist for this track');
+    }
+  } finally {
+    request.cleanup();
+  }
+  return loadSourceTracks(playlist, { signal });
 }
 
 /** Return already-cached tracks for `uri` if loaded in this session, or `null` if not yet loaded. */

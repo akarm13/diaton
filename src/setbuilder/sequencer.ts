@@ -31,9 +31,9 @@ const EPS = 1e-12;
 // in key and a ±1 move, so two tracks by one artist are split up when something else fits nearly as
 // well, and still sit together when nothing does: a penalty, never a ban.
 const ARTIST_REPEAT_PENALTY = 0.1;
-// Pair scores are kept in one flat table per run, which is n² numbers. Past this many tracks the
-// table would run to hundreds of megabytes, so longer lists fall back to a sparse map.
-const MEMO_TABLE_MAX_TRACKS = 2048;
+// A dense table is cheap for short sets. Larger runs reuse at most 2^18 scores (3 MiB).
+const CACHE_BITS = 18;
+const CACHE_SIZE = 1 << CACHE_BITS;
 
 const TEMPO_RAMP_DROP_PENALTY = 0.15;
 const TEMPO_RAMP_TOLERANCE = 0.99;
@@ -409,10 +409,8 @@ function buildArtistTables(tracks, artistWindow, targetLength) {
 }
 
 /**
- * Everything one ordering run shares. Position-invariant pair components (`keyBase`, `tempo`,
- * `meterPenalty`) are cached once per `(from, to)` pair in a flat `Float64Array` (or sparse `Map`
- * above `MEMO_TABLE_MAX_TRACKS`), while slope-aware energy steps, arc/mood target fit, and
- * adaptive windowed artist penalties are evaluated dynamically.
+ * Cache pair scores by direction and slope bias. Arc/mood target fit and windowed
+ * artist penalties depend on the surrounding order, so they stay outside the cache.
  */
 function makeContext(
   tracks,
@@ -479,7 +477,7 @@ function makeContext(
   };
 
   let pairAt;
-  if (n <= MEMO_TABLE_MAX_TRACKS && isUniformBias) {
+  if (n * n <= CACHE_SIZE && isUniformBias) {
     const table = new Float64Array(n * n).fill(NaN);
     pairAt = (from, to) => {
       const idx = from * n + to;
@@ -491,51 +489,23 @@ function makeContext(
       }
       return val;
     };
-  } else if (n <= MEMO_TABLE_MAX_TRACKS) {
-    // Cache the dominant bias (usually steady) in a single flat Float64Array and rare non-dominant
-    // biases in a lightweight Map so multi-bias arcs (e.g. staircase with 3 jump seams) avoid
-    // allocating multiple n*n typed arrays.
-    const biasCounts = [0, 0, 0];
-    for (let i = 1; i < m; i += 1) biasCounts[stepBiasAt[i]] += 1;
-    let dominantBias = BIAS_STEADY;
-    if (biasCounts[BIAS_BUILD] > biasCounts[dominantBias]) dominantBias = BIAS_BUILD;
-    if (biasCounts[BIAS_COOLDOWN] > biasCounts[dominantBias]) dominantBias = BIAS_COOLDOWN;
-
-    const dominantTable = new Float64Array(n * n).fill(NaN);
-    const otherCache = new Map();
-    pairAt = (from, to, seamIndex) => {
-      const biasCode = stepBiasAt[seamIndex];
-      const idx = from * n + to;
-      if (biasCode === dominantBias) {
-        let val = dominantTable[idx];
-        if (val !== val) {
-          const comp = scoreComponents(prepared[from], prepared[to]);
-          val = evalPairForBias(from, to, comp.keyBase, computeRest(from, to, comp), dominantBias);
-          dominantTable[idx] = val;
-        }
-        return val;
-      }
-      const key = idx * 3 + biasCode;
-      let val = otherCache.get(key);
-      if (val === undefined) {
-        const comp = scoreComponents(prepared[from], prepared[to]);
-        val = evalPairForBias(from, to, comp.keyBase, computeRest(from, to, comp), biasCode);
-        otherCache.set(key, val);
-      }
-      return val;
-    };
   } else {
-    const cached = new Map();
+    // The greedy pass visits almost every pair once. A Map of these grows quadratically.
+    // Keep a bounded direct-mapped cache for the local search. Always compare the full
+    // key, so hash collisions only ever cause a recomputation.
+    const size = Math.min(3 * n * n, CACHE_SIZE);
+    const keys = new Int32Array(size).fill(-1);
+    const values = new Float64Array(size);
     pairAt = (from, to, seamIndex) => {
-      const idx = from * n + to;
-      let entry = cached.get(idx);
-      if (entry === undefined) {
+      const bias = isUniformBias ? uniformBias : stepBiasAt[seamIndex];
+      const key = (from * n + to) * 3 + bias;
+      const slot = size < CACHE_SIZE ? key : Math.imul(key, 0x9e3779b1) >>> (32 - CACHE_BITS);
+      if (keys[slot] !== key) {
         const comp = scoreComponents(prepared[from], prepared[to]);
-        entry = { keyBase: comp.keyBase, rest: computeRest(from, to, comp) };
-        cached.set(idx, entry);
+        values[slot] = evalPairForBias(from, to, comp.keyBase, computeRest(from, to, comp), bias);
+        keys[slot] = key;
       }
-      const biasCode = isUniformBias ? uniformBias : stepBiasAt[seamIndex];
-      return evalPairForBias(from, to, entry.keyBase, entry.rest, biasCode);
+      return values[slot];
     };
   }
 
@@ -725,7 +695,7 @@ function defaultStarts(n) {
   if (n <= 200) return 8;
   if (n <= 400) return 6;
   if (n <= 800) return 3;
-  if (n <= MEMO_TABLE_MAX_TRACKS) return 2;
+  if (n <= 2048) return 2;
   return 1;
 }
 
@@ -1932,8 +1902,8 @@ export function findBridgeCandidates(
     const right = assessTransition(cand, toTrack);
     if (right.level === 'clash' || right.level === 'unknown') continue;
 
-    const s1 = pairScore(fromTrack, cand);
-    const s2 = pairScore(cand, toTrack);
+    const s1 = left.score - artistPenalty(fromTrack, cand);
+    const s2 = right.score - artistPenalty(cand, toTrack);
     const minScore = Math.min(s1, s2);
     const avgScore = (s1 + s2) * 0.5;
     const bothGreatBonus = left.level === 'great' && right.level === 'great' ? 0.05 : 0;
@@ -1948,6 +1918,10 @@ export function findBridgeCandidates(
     });
   }
 
-  matches.sort((a, b) => b.rankScore - a.rankScore || b.avgScore - a.avgScore);
+  const cleanHops = (match) =>
+    Number(match.left.level === 'great') + Number(match.right.level === 'great');
+  matches.sort(
+    (a, b) => cleanHops(b) - cleanHops(a) || b.rankScore - a.rankScore || b.avgScore - a.avgScore,
+  );
   return matches.slice(0, Math.max(1, limit));
 }

@@ -1,5 +1,5 @@
 import { CONFIG, DOWNLOAD_FORMAT_BY_ID, isBridgeConfigured, saveConfig } from '../config.ts';
-import { onCacheCleared, trackDb } from '../data/trackCache.ts';
+import { onCacheCleared } from '../data/trackCache.ts';
 import { downloadTracks } from '../download/menu.ts';
 import {
   cancelActiveDownloads,
@@ -18,8 +18,7 @@ import {
   loadSourceTracks,
   SOURCE_TRACK_CAP,
 } from '../spotify/contextTracks.ts';
-import { getTrackInfoBatch } from '../spotify/metadata.ts';
-import { isTrackUri, parseTrackId } from '../spotify/uri.ts';
+import { isTrackUri } from '../spotify/uri.ts';
 import { createDropdown, type DropdownOption } from '../ui/dropdown.ts';
 import {
   ICON_ADD,
@@ -76,7 +75,8 @@ import {
   saveAsNewPlaylist,
   subscribeTransitionPreview,
   type TransitionPreviewState,
-  unqueueTracks,
+  createBuilderQueue,
+  loadMixTracks,
 } from './spotifyActions.ts';
 
 export {
@@ -303,6 +303,7 @@ function SuggestionRow({
   candidate,
   smartScore,
   swapArmed,
+  incomingTitle,
   previewAtDrop,
   transitionState,
   ownedLocations,
@@ -313,6 +314,7 @@ function SuggestionRow({
   candidate: any;
   smartScore?: any;
   swapArmed: boolean;
+  incomingTitle?: string;
   previewAtDrop: boolean;
   transitionState: TransitionPreviewState;
   ownedLocations: ReadonlyMap<string, string>;
@@ -331,7 +333,10 @@ function SuggestionRow({
 
   const hasEnergy = typeof candidate.energy === 'number' && Number.isFinite(candidate.energy);
   const durationLabel = formatDurationShort(candidate.duration_ms);
-  const isMixActive = Boolean(transitionState.active && transitionState.toUri === candidate.uri);
+  const isMixActive = Boolean(
+    transitionState.active &&
+    (incomingTitle ? transitionState.fromUri : transitionState.toUri) === candidate.uri,
+  );
 
   return (
     <div className="crate-drawer__row crate-suggest">
@@ -419,12 +424,16 @@ function SuggestionRow({
           title={
             isMixActive
               ? 'Stop transition preview'
-              : 'Hear mix: play anchor outro (~8s) into this track’s drop'
+              : incomingTitle
+                ? `Hear mix from this track into ${incomingTitle}`
+                : 'Hear mix: play anchor outro (~8s) into this track’s drop'
           }
           aria-label={
             isMixActive
               ? `Stop mix preview into ${candidate.title}`
-              : `Hear mix into ${candidate.title}`
+              : incomingTitle
+                ? `Hear mix from ${candidate.title} into ${incomingTitle}`
+                : `Hear mix into ${candidate.title}`
           }
           onClick={(event) => {
             event.stopPropagation();
@@ -625,13 +634,14 @@ function SetBuilderApp({
 
   const session = initialState.session;
   const loadedRef = useRef<Map<string, LoadedSourceEntry>>(initialState.map);
-  const queuedByAddRef = useRef<Map<string, Promise<boolean>>>(new Map());
+  const builderQueue = useMemo(createBuilderQueue, []);
+  const hasOwnDraft = useRef(false);
   const loadRef = useRef<LoadJob | null>(null);
   const suppressRowClickUntilRef = useRef(0);
   const pendingFocusKeyRef = useRef<string | null>(null);
   const focusInsideDrawerRef = useRef(false);
 
-  const [, setRevision] = useState(0);
+  const [revision, setRevision] = useState(0);
   const bump = () => setRevision((n) => n + 1);
 
   const [listed, setListed] = useState<{
@@ -805,6 +815,9 @@ function SetBuilderApp({
 
   const persistCurrentDraft = (urisForPool = poolUris) => {
     const trail = session.getPicked();
+    // Opening a different seed or exploring filters must not discard a pending draft.
+    if (trail.length < 2 && !hasOwnDraft.current) return;
+    hasOwnDraft.current = trail.length >= 2;
     void saveBuilderDraft({
       anchorUri: trail[0]?.uri || anchorUri,
       pickedUris: trail.map((t) => t.uri),
@@ -813,72 +826,55 @@ function SetBuilderApp({
     });
   };
 
-  // Follow Now Playing live DJ co-pilot mode.
-  const syncNowPlayingUri = async (uri: string) => {
-    if (!uri || !isTrackUri(uri) || drawer.signal.aborted) return;
-    const current = session.currentAnchor();
-    if (current?.uri === uri) return;
-
-    const existingPicked = session.getPicked().find((t) => t.uri === uri);
-    if (existingPicked) {
-      session.setBranchAnchor(uri);
-      bump();
-      return;
-    }
-
-    let candidate = session.getPool().find((t) => t.uri === uri) ?? null;
-    if (!candidate) {
-      const id = parseTrackId(uri);
-      if (id && !trackDb[id]) {
-        await getTrackInfoBatch([id]).catch(() => {});
-      }
-      if (drawer.signal.aborted) return;
-      let details = readDomTrackDetails(uri);
-      if (!details?.title || details.title.startsWith('spotify:track:')) {
-        const fetched = await fetchTrackDetails([uri], { signal: drawer.signal }).catch(
-          () => new Map(),
-        );
-        if (drawer.signal.aborted) return;
-        const hit = fetched.get(uri);
-        if (hit) details = hit;
-      }
-      candidate = hydrateCandidate({
-        uri,
-        id: id || '',
-        title: details?.title || 'Now Playing',
-        artist: details?.artist || '',
-        album: details?.album || '',
-        cover: details?.cover || '',
-        duration_ms: details?.duration_ms ?? null,
-      });
-    }
-
-    if (!candidate || drawer.signal.aborted) return;
-
-    setSwapIndex(null);
-    if (session.getPicked().length <= 1) {
-      session.replaceAt(0, candidate);
-    } else {
-      session.setBranchAnchor(null);
-      session.pick(candidate);
-      persistCurrentDraft();
-    }
-    bump();
-  };
-
+  const poolRef = useRef(poolUris);
+  poolRef.current = poolUris;
   useEffect(() => {
-    if (!followNowPlaying) return undefined;
-    const liveUri = (globalThis as any).Spicetify?.Player?.data?.item?.uri;
-    if (liveUri) void syncNowPlayingUri(liveUri);
-
+    if (!followNowPlaying) return;
     const player = (globalThis as any).Spicetify?.Player;
-    const onSongChange = () => {
-      const nextUri = player?.data?.item?.uri;
-      if (!nextUri || isPreviewPlaybackUri(nextUri)) return;
-      void syncNowPlayingUri(nextUri);
+    let loading: AbortController | undefined;
+    const onSongChange = async () => {
+      loading?.abort();
+      const uri = player?.data?.item?.uri;
+      if (!isTrackUri(uri) || isPreviewPlaybackUri(uri) || drawer.signal.aborted) return;
+      if (session.currentAnchor()?.uri === uri) return;
+      setSwapIndex(null);
+      if (session.getPicked().some((t) => t.uri === uri)) {
+        session.setBranchAnchor(uri);
+        bump();
+        return;
+      }
+      const job = new AbortController();
+      loading = job;
+      let candidate = session.getPool().find((t) => t.uri === uri);
+      if (!candidate) {
+        try {
+          const tracks = await loadMixTracks([uri], job.signal);
+          candidate = hydrateCandidate(tracks.get(uri));
+        } catch (err) {
+          if (!job.signal.aborted) console.warn('Diaton: could not follow playback', err);
+          return;
+        }
+      }
+      if (
+        !candidate ||
+        job.signal.aborted ||
+        drawer.signal.aborted ||
+        player.data?.item?.uri !== uri
+      )
+        return;
+      if (session.getPicked().length <= 1) {
+        session.replaceAt(0, candidate);
+      } else {
+        session.setBranchAnchor(null);
+        session.pick(candidate);
+        persistCurrentDraft(poolRef.current);
+      }
+      bump();
     };
+    void onSongChange();
     player?.addEventListener?.('songchange', onSongChange);
     return () => {
+      loading?.abort();
       player?.removeEventListener?.('songchange', onSongChange);
     };
   }, [followNowPlaying]);
@@ -962,9 +958,10 @@ function SetBuilderApp({
       const replaced = session.replaceAt(swapIndex, candidate);
       if (!replaced) return;
       setSwapIndex(null);
-      setPendingDraft(null);
+      if (session.getPicked().length >= 2) setPendingDraft(null);
       persistCurrentDraft();
       bump();
+      await builderQueue.replace(replaced.uri, candidate.uri);
       return;
     }
 
@@ -975,24 +972,19 @@ function SetBuilderApp({
     bump();
 
     // Queue immediately in Spotify when appending at the tail (keeping live playback uninterrupted).
-    if (wasTail) {
-      const queued = queueTracks([candidate.uri]);
-      queuedByAddRef.current.set(candidate.uri, queued);
-      await queued;
-    }
+    if (wasTail) await builderQueue.add(candidate.uri);
   };
 
   const handleUndo = async () => {
+    const before = new Set(session.getPicked().map((t) => t.uri));
     const undone = session.undo();
     if (!undone) return;
     setSwapIndex(null);
     persistCurrentDraft();
     bump();
-    const uriToUnqueue = undone._unqueuedUri || null;
-    const queued = uriToUnqueue ? queuedByAddRef.current.get(uriToUnqueue) : null;
-    if (uriToUnqueue) queuedByAddRef.current.delete(uriToUnqueue);
-    if (queued && (await queued)) {
-      await unqueueTracks([uriToUnqueue]);
+    if (undone._unqueuedUri) {
+      const restored = session.getPicked().find((t) => !before.has(t.uri));
+      await builderQueue.replace(undone._unqueuedUri, restored?.uri);
     }
   };
 
@@ -1003,11 +995,7 @@ function SetBuilderApp({
     else if (swapIndex !== null && idx < swapIndex) setSwapIndex(swapIndex - 1);
     persistCurrentDraft();
     bump();
-    const queued = queuedByAddRef.current.get(removed.uri);
-    queuedByAddRef.current.delete(removed.uri);
-    if (queued && (await queued)) {
-      await unqueueTracks([removed.uri]);
-    }
+    await builderQueue.replace(removed.uri);
   };
 
   const handleMoveTrail = (fromIdx: number, toIdx: number, focusUri?: string) => {
@@ -1032,9 +1020,15 @@ function SetBuilderApp({
   const current = session.currentAnchor();
   const isBranching = session.isBranching();
   const activeFilters = session.getFilters();
-  const suggestions = session.suggestions(filterQuery);
-  const totalUnpicked = session.unpickedCount();
-  const totalMatching = session.suggestionCount(filterQuery);
+  const { previous, next } = session.neighbors(swapIndex);
+  const {
+    rows: suggestions,
+    total: totalMatching,
+    totalUnpicked,
+  } = useMemo(
+    () => session.suggestionPage({ query: filterQuery, swapIndex }),
+    [revision, filterQuery, swapIndex],
+  );
   const remainingMore = Math.max(0, totalMatching - suggestions.length);
   const hasFilterOrPills = Boolean(filterQuery.trim() || activeFilters.length > 0);
 
@@ -1047,9 +1041,12 @@ function SetBuilderApp({
     : '';
   const bpmLabel = current ? formatBpm(current.tempo) : '';
   const branchTag = isBranching ? ` (inserting after #${anchorIdx + 1})` : '';
-  const subtitleText = current
-    ? `From ${current.title}${keyLabel ? ` · ${keyLabel}` : ''}${bpmLabel ? ` · ${bpmLabel}` : ''}${branchTag}`
-    : 'No key data yet';
+  const subtitleText =
+    swapIndex !== null
+      ? [previous?.title, 'Replacement', next?.title].filter(Boolean).join(' → ')
+      : current
+        ? `From ${current.title}${keyLabel ? ` · ${keyLabel}` : ''}${bpmLabel ? ` · ${bpmLabel}` : ''}${branchTag}`
+        : 'No key data yet';
 
   useEffect(() => {
     drawer.setSubtitle(subtitleText);
@@ -1107,8 +1104,8 @@ function SetBuilderApp({
     if (!sentinel || remainingMore <= 0) return undefined;
 
     const loadNext = () => {
-      if (drawer.signal.aborted || session.moreCount(filterQuery) <= 0) return;
-      session.showMore(filterQuery);
+      if (drawer.signal.aborted) return;
+      session.showMore({ query: filterQuery, swapIndex }, totalMatching);
       bump();
     };
 
@@ -1135,13 +1132,13 @@ function SetBuilderApp({
     return () => {
       drawer.bodyEl?.removeEventListener?.('scroll', onScroll);
     };
-  }, [remainingMore, filterQuery, suggestions.length, drawer.bodyEl, drawer.signal]);
+  }, [remainingMore, filterQuery, swapIndex, suggestions.length, drawer.bodyEl, drawer.signal]);
 
   // Sync footer via portal or secondary root.
   const ReactDOM = (globalThis as any).Spicetify?.ReactDOM;
   const hasPortal = typeof ReactDOM?.createPortal === 'function';
 
-  const anchorKey = current?.uri || '';
+  const anchorKey = swapIndex === null ? current?.uri || '' : '';
   const activeSmartScores = anchorKey ? smartScoresByAnchor[anchorKey] || null : null;
   const orderedSuggestions = useMemo(() => {
     if (!activeSmartScores) return suggestions;
@@ -1152,6 +1149,7 @@ function SetBuilderApp({
       return 0.65 * base + 0.35 * Number(s.vibe_score ?? 0.5);
     };
     return suggestions.slice().sort((a, b) => {
+      if (a.rank !== b.rank) return b.rank - a.rank;
       const sa = rankScoreOf(a);
       const sb = rankScoreOf(b);
       if (sa === null && sb === null) return 0;
@@ -1275,29 +1273,28 @@ function SetBuilderApp({
                   for (const c of session.getPool()) if (c?.uri) byUri.set(c.uri, c);
                   const missingUris = draftToLoad.pickedUris.filter((u) => !byUri.has(u));
                   if (missingUris.length > 0) {
-                    const fetchedMap = await fetchTrackDetails(missingUris, {
-                      signal: drawer.signal,
-                    }).catch(() => new Map());
-                    for (const uri of missingUris) {
-                      const id = parseTrackId(uri) || '';
-                      const details = fetchedMap.get(uri) || readDomTrackDetails(uri);
-                      const hydrated = hydrateCandidate({
-                        uri,
-                        id,
-                        title: details?.title || id || uri,
-                        artist: details?.artist || '',
-                        album: details?.album || '',
-                        cover: details?.cover || '',
-                        duration_ms: details?.duration_ms ?? null,
-                      });
-                      if (hydrated?.uri) byUri.set(hydrated.uri, hydrated);
+                    const missing = await loadMixTracks(missingUris, drawer.signal).catch(
+                      () => new Map(),
+                    );
+                    if (drawer.signal.aborted) return;
+                    for (const [uri, track] of missing) {
+                      const hydrated = hydrateCandidate(track);
+                      if (hydrated) byUri.set(uri, hydrated);
                     }
                   }
                   const restoredTracks = draftToLoad.pickedUris
                     .map((u) => byUri.get(u))
                     .filter(Boolean);
-                  setPendingDraft(null);
                   setDraftRestoring(false);
+                  if (restoredTracks.length !== draftToLoad.pickedUris.length) {
+                    notify(
+                      'Some draft tracks are unavailable. Your draft is saved for retry.',
+                      true,
+                    );
+                    return;
+                  }
+                  hasOwnDraft.current = true;
+                  setPendingDraft(null);
                   if (restoredTracks.length >= 2) {
                     session.restoreDraft(restoredTracks, draftToLoad.bias);
                     if (
@@ -1821,7 +1818,7 @@ function SetBuilderApp({
                     : sourceName(activeSource)}
                 </span>
               ) : null}
-              {decisionsAvailable && totalUnpicked > 0 ? (
+              {decisionsAvailable && totalUnpicked > 0 && swapIndex === null ? (
                 <button
                   type="button"
                   className="crate-btn crate-btn--ghost crate-btn--small"
@@ -1829,7 +1826,7 @@ function SetBuilderApp({
                   disabled={smartRanking}
                   onClick={async () => {
                     if (smartRanking || !current) return;
-                    const stage1 = session.suggestions(filterQuery).slice(0, 15);
+                    const stage1 = suggestions.slice(0, 15);
                     if (stage1.length === 0) return;
                     setSmartRanking(true);
                     try {
@@ -1970,13 +1967,15 @@ function SetBuilderApp({
                         candidate={candidate}
                         smartScore={s}
                         swapArmed={swapIndex !== null}
+                        incomingTitle={!previous ? next?.title : undefined}
                         previewAtDrop={previewAtDrop}
                         transitionState={transitionState}
                         ownedLocations={ownedLocations}
                         dlProgress={dlProgress}
                         onHearMix={(cand) => {
-                          if (!current) return;
-                          previewTransition(current, cand, { signal: drawer.signal });
+                          previewTransition(previous ?? cand, previous ? cand : next, {
+                            signal: drawer.signal,
+                          });
                         }}
                         onAddOrSwap={(cand) => void handleAddOrSwap(cand)}
                       />
@@ -2054,26 +2053,14 @@ export async function openSetBuilder(anchorUri: string) {
   let anchor = anchorFor(anchorUri, all);
 
   if (!anchor) {
-    const id = parseTrackId(anchorUri);
-    const info = id ? trackDb[id] : null;
-    if (info) {
-      let details = readDomTrackDetails(anchorUri);
-      if (!details?.title || details.title.startsWith('spotify:track:')) {
-        const fetched = await fetchTrackDetails([anchorUri], { signal: drawer.signal });
-        if (drawer.signal.aborted) return;
-        const hit = fetched.get(anchorUri);
-        if (hit) details = hit;
-      }
-      anchor = hydrateCandidate({
-        uri: anchorUri,
-        id,
-        title: details?.title || 'This track',
-        artist: details?.artist || '',
-        album: details?.album || '',
-        cover: (details as any)?.cover || '',
-        duration_ms: details?.duration_ms ?? null,
-      });
+    try {
+      const selected = await loadMixTracks([anchorUri], drawer.signal);
+      anchor = hydrateCandidate(selected.get(anchorUri));
+    } catch (err) {
+      if (drawer.signal.aborted) return;
+      console.warn('Diaton: could not read selected track', err);
     }
+    if (drawer.signal.aborted) return;
   } else if (!anchor.title || anchor.title.startsWith('spotify:track:')) {
     const details =
       readDomTrackDetails(anchorUri) ||

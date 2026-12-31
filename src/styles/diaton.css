@@ -1331,6 +1331,9 @@ generic-modal .crate-settings-body {
   flex-direction: column;
   gap: var(--crate-s3);
 }
+.crate-drawer__foot[hidden] {
+  display: none;
+}
 .crate-drawer__foot {
   flex: 0 0 auto;
   padding: var(--crate-s3) var(--crate-s4);
@@ -1346,6 +1349,139 @@ generic-modal .crate-settings-body {
   flex-direction: column;
   gap: var(--crate-s2);
 }
+/* Transition Radio */
+.crate-radio {
+  display: grid;
+  gap: var(--crate-s3);
+  grid-template-columns: minmax(0, 1fr);
+  color: var(--crate-text);
+  font-size: var(--crate-fs-body);
+  line-height: 1.4;
+}
+.crate-radio > button {
+  justify-self: start;
+}
+.crate-radio__pair {
+  display: grid;
+  gap: var(--crate-s3);
+  padding: var(--crate-s3);
+  border-radius: var(--crate-r-md);
+  background: var(--crate-surface-card);
+}
+.crate-radio__song {
+  display: flex;
+  gap: var(--crate-s3);
+  align-items: center;
+  min-width: 0;
+}
+.crate-radio__name {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--crate-fs-sub);
+  color: var(--crate-muted);
+}
+.crate-radio__name > * {
+  display: block;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.crate-radio__name strong {
+  color: var(--crate-text);
+  font-size: var(--crate-fs-label);
+}
+.crate-radio__label {
+  font-size: var(--crate-fs-micro);
+  font-weight: 600;
+}
+.crate-radio__bpm {
+  color: var(--crate-muted);
+  font-size: var(--crate-fs-sub);
+  font-variant-numeric: tabular-nums;
+}
+.crate-radio__transition,
+.crate-radio__fit,
+.crate-radio__actions,
+.crate-radio__directions,
+.crate-radio__source {
+  display: flex;
+  align-items: center;
+  gap: var(--crate-s2);
+}
+.crate-radio__transition > span {
+  flex: 0 0 var(--crate-control-h);
+  text-align: center;
+  font-size: var(--crate-fs-title);
+  color: var(--crate-muted);
+}
+.crate-radio__fit,
+.crate-radio__status,
+.crate-radio__source,
+.crate-radio__bridge {
+  font-size: var(--crate-fs-sub);
+  color: var(--crate-muted);
+}
+.crate-radio__fit {
+  flex-wrap: wrap;
+  row-gap: var(--crate-s1);
+}
+.crate-radio__fit strong[data-verdict='Ideal'] {
+  color: var(--crate-status-ok);
+}
+.crate-radio__fit strong[data-verdict='Compatible'],
+.crate-radio__bridge > strong {
+  color: var(--crate-text);
+}
+.crate-radio__fit strong[data-verdict='Workable'] {
+  color: var(--crate-status-warn);
+}
+.crate-radio__fit strong[data-verdict='Clash'] {
+  color: var(--crate-status-err);
+}
+.crate-radio__actions {
+  flex-wrap: wrap;
+  gap: var(--crate-s1);
+}
+.crate-radio__actions .crate-btn {
+  padding: 0 var(--crate-s3);
+}
+.crate-radio__bridge {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--crate-s1);
+  border-top: 1px solid var(--crate-border);
+  padding-top: var(--crate-s3);
+}
+.crate-radio__bridge .crate-radio__song {
+  margin: var(--crate-s1) 0;
+}
+.crate-radio__directions button,
+.crate-radio__source select {
+  flex: 1;
+  min-width: 0;
+}
+.crate-radio__source option,
+.crate-radio__source optgroup {
+  background: var(--crate-surface);
+  color: var(--crate-text);
+}
+.crate-radio__list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.crate-radio__result {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--crate-s2);
+  border-top: 1px solid var(--crate-border);
+  padding: var(--crate-s3) 0;
+}
+.crate-radio__result .crate-radio__actions,
+.crate-radio__result .crate-radio__fit {
+  padding-left: calc(var(--crate-control-h) + var(--crate-s3));
+}
+
 /* Set, direction and suggestions read as three parts, spaced evenly by .crate-drawer__body gap. */
 .crate-drawer__section + .crate-drawer__section {
   margin-top: 0;

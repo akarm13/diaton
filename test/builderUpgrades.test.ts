@@ -24,14 +24,16 @@ const { act } = React;
 const { createPortal } = await import('react-dom');
 const { createRoot } = await import('react-dom/client');
 
-const { trackDb } = await import('../src/data/trackCache.ts');
-const { resetMemoryDraftsForTests } = await import('../src/setbuilder/drafts.ts');
+const { trackDb, idb } = await import('../src/data/trackCache.ts');
+const { resetMemoryDraftsForTests, loadBuilderDraft, saveBuilderDraft } =
+  await import('../src/setbuilder/drafts.ts');
 const { closeDrawer } = await import('../src/setbuilder/drawer.ts');
 const { toCandidate } = await import('../src/setbuilder/sequencer.ts');
 const {
   cancelTransitionPreview,
   clearPreviewPlaybackGuards,
   computeOutroPreviewSeek,
+  createBuilderQueue,
   getTransitionPreviewState,
   previewTrack,
   previewTransition,
@@ -202,6 +204,129 @@ test('builderSession: 2-hop dead-end lookahead demotes 0-exit traps and quick fi
   );
 });
 
+test('verdict first, both neighbors on inserts and replacements, inclusive limits and clean exits', () => {
+  const seed = mk('seed', 9, 0, 100);
+  const clash = mk('clash', 9, 0, 130);
+  const compatible = mk('compatible', 11, 0, 105);
+  const bridge = mk('bridge', 4, 0, 103);
+  const badExit = mk('bad', 2, 0, 100);
+  const session = createBuilderSession(seed, [clash, compatible]);
+  assert.equal(session.suggestions()[0].uri, compatible.uri);
+  session.pick(compatible);
+  session.setPool([badExit, bridge]);
+  session.setBranchAnchor(seed.uri);
+  session.toggleFilter('clean');
+  assert.deepEqual(
+    session.suggestions().map((t) => t.id),
+    ['bridge'],
+  );
+  session.pick(badExit);
+  session.setBranchAnchor(null);
+  assert.deepEqual(
+    session.suggestions({ swapIndex: 1 }).map((t) => t.id),
+    ['bridge'],
+  );
+  assert.equal(session.suggestions({ swapIndex: 1 })[0].pitch, '+3%');
+  const odd = { ...bridge, time_signature: 3 };
+  const four = { ...seed, id: 'four', uri: 'spotify:track:four', time_signature: 4 };
+  const exits = createBuilderSession(seed, [odd, four]);
+  assert.equal(exits.suggestions({ filters: ['tight-bpm'] }).length, 2);
+  assert.deepEqual(exits.suggestions({ filters: ['has-exits'] }), []);
+});
+
+test('only queued additions are replaced, and ambiguous queue entries stay untouched', async (t) => {
+  const old = globalThis.Spicetify;
+  const live: any[] = [];
+  const removed: string[] = [];
+  const warnings: string[] = [];
+  globalThis.Spicetify = {
+    showNotification: (message) => warnings.push(message),
+    Queue: { nextTracks: live },
+    addToQueue: async (rows) => live.push(...rows),
+    removeFromQueue: async (rows) => {
+      for (const { uri } of rows) {
+        removed.push(uri);
+        live.splice(
+          live.findIndex((t) => t.uri === uri),
+          1,
+        );
+      }
+    },
+  };
+  t.after(() => {
+    globalThis.Spicetify = old;
+  });
+  const queue = createBuilderQueue();
+  await Promise.all([queue.add('a'), queue.add('b'), queue.replace('a', 'x')]);
+  assert.deepEqual(live, [{ uri: 'x' }, { uri: 'b' }]);
+  await queue.replace('unqueued', 'y');
+  live.push({ uri: 'x' });
+  await queue.replace('x', 'duplicate');
+  live.pop();
+  live.splice(1, 0, { uri: 'mine' });
+  await queue.replace('x', 'avoid-reordering');
+  assert.equal(warnings.length, 2);
+  live.shift();
+  await queue.replace('x', 'already-played');
+  assert.deepEqual(removed, ['a', 'b']);
+  assert.deepEqual(live, [{ uri: 'mine' }, { uri: 'b' }]);
+});
+
+test('a cancelled preview cannot seek or cut after its original playback promise settles', async (t) => {
+  const old = globalThis.Spicetify;
+  const listeners = new Set<() => void>();
+  let finish;
+  const seeks: number[] = [];
+  const controller = new AbortController();
+  const item = { uri: 'out' };
+  globalThis.Spicetify = {
+    Player: {
+      data: { item },
+      getDuration: () => 240000,
+      seek: (v) => seeks.push(v),
+      playUri: () => new Promise((resolve) => (finish = resolve)),
+      addEventListener: (_, cb) => listeners.add(cb),
+      removeEventListener: (_, cb) => listeners.delete(cb),
+    },
+  };
+  t.after(() => {
+    cancelTransitionPreview();
+    clearPreviewPlaybackGuards();
+    globalThis.Spicetify = old;
+  });
+  previewTransition('out', 'in', { leadMs: 25, signal: controller.signal });
+  assert.ok(listeners.size > 0);
+  controller.abort();
+  finish();
+  await Promise.resolve();
+  assert.equal(listeners.size, 0);
+  assert.deepEqual(seeks, []);
+  assert.equal(getTransitionPreviewState().active, false);
+});
+
+test('manual playback wins during the preview lead, even if no songchange arrives', async (t) => {
+  const old = globalThis.Spicetify;
+  t.after(() => {
+    cancelTransitionPreview();
+    clearPreviewPlaybackGuards();
+    globalThis.Spicetify = old;
+  });
+  const item = { uri: '' };
+  globalThis.Spicetify = {
+    Player: {
+      data: { item },
+      playUri(uri) {
+        item.uri = uri;
+      },
+    },
+  };
+  previewTransition('out', 'in', { leadMs: 25 });
+  item.uri = 'mine';
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.equal(item.uri, 'mine');
+  assert.equal(getTransitionPreviewState().active, false);
+});
+
 test('previewTransition (Hear mix) plays outgoing outro (~80%), auto-cuts to incoming drop (~35%), and cancels cleanly', async (t) => {
   const prevSpicetify = (globalThis as any).Spicetify;
   t.after(() => {
@@ -259,6 +384,89 @@ test('previewTransition (Hear mix) plays outgoing outro (~80%), auto-cuts to inc
   // Clicking Hear mix again on the active pair stops the transition state immediately.
   assert.equal(previewTransition(from, to, { leadMs: 45, holdMs: 60 }), false);
   assert.equal(getTransitionPreviewState().active, false);
+});
+
+test('off-page seeds, pending drafts, stale Follow responses and queued swaps', async (t) => {
+  const old = globalThis.Spicetify;
+  const getMany = idb.getMany;
+  const uri = (id) => 'spotify:track:' + id;
+  const ids = ['a', 'b', 'c', 'd'];
+  const info = { v: 6, key: 9, mode: 0, tempo: 124, source: 'audio-features' };
+  const listeners = new Set<() => void>();
+  const queue: string[] = [];
+  let playing = 'outside';
+  let resolveSlow;
+  idb.getMany = async (ids) => {
+    if (ids[0] === 'slow') await new Promise((resolve) => (resolveSlow = resolve));
+    return ids.map((id) => ({ id, val: info }));
+  };
+  for (const id of ids) trackDb[id] = info;
+  clearContextCache();
+  clearBuilderSourceState();
+  resetMemoryDraftsForTests();
+  t.after(() => {
+    act(() => closeDrawer());
+    for (const id of [...ids, 'outside', 'slow']) delete trackDb[id];
+    clearContextCache();
+    resetMemoryDraftsForTests();
+    globalThis.Spicetify = old;
+    idb.getMany = getMany;
+  });
+  globalThis.Spicetify = {
+    React,
+    ReactDOM: { createRoot, createPortal },
+    showNotification: () => {},
+    Player: {
+      get data() {
+        return { item: { uri: uri(playing), name: playing } };
+      },
+      addEventListener: (_, cb) => listeners.add(cb),
+      removeEventListener: (_, cb) => listeners.delete(cb),
+    },
+    Platform: {
+      History: { location: { pathname: '/playlist/x' } },
+      PlaylistAPI: {
+        getContents: async () => ({ items: ids.map((id) => ({ uri: uri(id), name: id })) }),
+      },
+      PlayerAPI: { addToQueue: async (rows) => queue.push(...rows.map((r) => r.uri)) },
+    },
+    removeFromQueue: async (rows) => {
+      for (const { uri } of rows) queue.splice(queue.indexOf(uri), 1);
+    },
+  };
+  const click = async (key) =>
+    act(async () => {
+      document.querySelector<HTMLElement>('[data-crate-focus="' + key + '"]')!.click();
+    });
+  const trail = () =>
+    Array.from(document.querySelectorAll<HTMLElement>('.crate-builder__trail-row')).map((t) =>
+      t.dataset.crateFocus!.split(':').pop(),
+    );
+  await saveBuilderDraft({ anchorUri: uri('a'), pickedUris: [uri('a'), uri('b')], bias: 'steady' });
+  await act(async () => {
+    await openSetBuilder(uri('outside'));
+  });
+  assert.deepEqual(trail(), ['outside']);
+  await click('bias:build');
+  assert.deepEqual((await loadBuilderDraft())?.pickedUris, [uri('a'), uri('b')]);
+  await click('follow-now-playing');
+  for (const id of ['slow', 'a'])
+    await act(async () => {
+      playing = id;
+      listeners.forEach((cb) => cb());
+    });
+  await act(async () => {
+    resolveSlow();
+  });
+  assert.deepEqual(trail(), ['a']);
+  await click('follow-now-playing');
+  await click('add:' + uri('b'));
+  await click('add:' + uri('c'));
+  await click('swap:' + uri('b'));
+  await click('add:' + uri('d'));
+  assert.deepEqual(queue, [uri('d'), uri('c')]);
+  await click('undo');
+  assert.deepEqual(queue, [uri('b'), uri('c')]);
 });
 
 test('builder.tsx UI: multi-playlist crate pool persists across drawer closes, Follow Now Playing ignores previews, and keyboard/swap/filter controls work', async (t) => {

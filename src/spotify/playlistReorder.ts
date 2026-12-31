@@ -366,6 +366,18 @@ async function defaultMoveTransport(
   return res;
 }
 
+function applyMove(
+  order: string[],
+  move: { range_start: number; range_length: number; insert_before: number },
+) {
+  const block = order.splice(move.range_start, move.range_length);
+  const dest =
+    move.insert_before > move.range_start
+      ? move.insert_before - move.range_length
+      : move.insert_before;
+  order.splice(dest, 0, ...block);
+}
+
 async function executeMoves(
   playlistId: string,
   moves: Array<{
@@ -379,7 +391,9 @@ async function executeMoves(
 ) {
   const customTransport = typeof moveTransport === 'function' ? moveTransport : null;
   let currentSnapshotId = initialSnapshotId ?? null;
-  let workingUids: string[] | null = Array.isArray(initialUids) ? initialUids.slice() : null;
+  // The caller owns this working copy so a failed or cancelled run can journal its last
+  // acknowledged order. Never mutate the original snapshot used for recovery.
+  const workingUids: string[] = initialUids;
   let movesExecuted = 0;
 
   for (let i = 0; i < moves.length; i += 1) {
@@ -429,19 +443,7 @@ async function executeMoves(
       }
     }
 
-    if (workingUids) {
-      const block = workingUids.slice(move.range_start, move.range_start + move.range_length);
-      const rest = [
-        ...workingUids.slice(0, move.range_start),
-        ...workingUids.slice(move.range_start + move.range_length),
-      ];
-      const dest =
-        move.insert_before > move.range_start
-          ? move.insert_before - move.range_length
-          : move.insert_before;
-      rest.splice(dest, 0, ...block);
-      workingUids = rest;
-    }
+    applyMove(workingUids, move);
 
     movesExecuted += 1;
   }
@@ -516,6 +518,7 @@ export async function reorderPlaylistInPlace(
     id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
     status: 'in-progress',
     originalItems: snapshot.items.map(({ uid, uri }) => ({ uid, uri })),
+    targetUids,
     initialSnapshotId: snapshot.snapshotId ?? null,
     finalSnapshotId: null as string | null,
     at: Date.now(),
@@ -541,6 +544,7 @@ export async function reorderPlaylistInPlace(
       );
       await updateJournalEntry(playlistUri, entry.id, {
         status: 'applied',
+        expectedUids: currentUids,
         finalSnapshotId,
       });
       clearContextCache();
@@ -553,7 +557,10 @@ export async function reorderPlaylistInPlace(
       };
     } catch (err) {
       try {
-        await updateJournalEntry(playlistUri, entry.id, { status: 'interrupted' });
+        await updateJournalEntry(playlistUri, entry.id, {
+          status: 'interrupted',
+          expectedUids: currentUids,
+        });
       } catch {
         // Preserve the original failure when best-effort journal update fails.
       }
@@ -567,8 +574,8 @@ export async function reorderPlaylistInPlace(
 
 /**
  * Undo the latest `'applied'` or `'interrupted'` reorder by re-diffing the live playlist
- * snapshot back to the saved original order. Aborts without mutating if external edits changed
- * item membership.
+ * snapshot back to the saved original order. A manual rearrangement is an edit, even when
+ * the playlist still contains exactly the same tracks.
  */
 export async function undoPlaylistReorder(
   playlistUri: string,
@@ -596,15 +603,22 @@ export async function undoPlaylistReorder(
 
   const currentUids: string[] = snapshot.items.map((item) => item.uid);
   const originalUids: string[] = entry.originalItems.map((item) => item.uid);
-  const currentSet = new Set(currentUids);
-  const originalSet = new Set(originalUids);
-
-  const sameMembership =
-    currentUids.length === originalUids.length &&
-    currentSet.size === originalSet.size &&
-    originalUids.every((uid) => currentSet.has(uid));
-
-  if (!sameMembership) {
+  const sameOrder = (uids: string[]) =>
+    uids.length === currentUids.length && uids.every((uid, i) => currentUids[i] === uid);
+  const originalByUid = new Map(entry.originalItems.map((item) => [item.uid, item.uri]));
+  let expected = Array.isArray(entry.expectedUids) && sameOrder(entry.expectedUids);
+  if (!entry.expectedUids && entry.status === 'interrupted' && Array.isArray(entry.targetUids)) {
+    // If the process died before finalizing the journal, accept only an exact prefix
+    // of our move sequence. Older journals with no proven order still offer backup.
+    const prefix = originalUids.slice();
+    expected = sameOrder(prefix);
+    for (const move of computeMinimalMoves(originalUids, entry.targetUids)) {
+      if (expected) break;
+      applyMove(prefix, move);
+      expected = sameOrder(prefix);
+    }
+  }
+  if (!expected || snapshot.items.some((item) => originalByUid.get(item.uid) !== item.uri)) {
     return {
       status: 'conflict',
       originalUris: entry.originalItems.map((item) => item.uri),
@@ -633,7 +647,10 @@ export async function undoPlaylistReorder(
     };
   } catch (err) {
     try {
-      await updateJournalEntry(playlistUri, entry.id, { status: 'interrupted' });
+      await updateJournalEntry(playlistUri, entry.id, {
+        status: 'interrupted',
+        expectedUids: currentUids,
+      });
     } catch {
       // Preserve the original failure.
     }

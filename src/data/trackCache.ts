@@ -268,6 +268,47 @@ async function ensureDb() {
   }
 }
 
+function isManual(record: any) {
+  return (
+    record?.manualOverride ||
+    record?.keySource === 'user' ||
+    record?.tempoSource === 'user' ||
+    record?.source === 'user'
+  );
+}
+
+/** Read analyses in batches without promoting the entire collection into the LRU. */
+export async function readAnalyzedTracks(signal: AbortSignal) {
+  const records = new Map<string, any>();
+  const db = await ensureDb();
+  signal.throwIfAborted();
+  if (db) {
+    const batchSize = 500;
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction([TRACKS_STORE], 'readonly');
+      const store = tx.objectStore(TRACKS_STORE);
+      const read = (range?: IDBKeyRange) => {
+        const request = store.getAll(range, batchSize);
+        request.onerror = () => reject(request.error);
+        request.onsuccess = () => {
+          if (signal.aborted) return reject(signal.reason);
+          const rows = request.result;
+          for (const { id, val } of rows) {
+            if (id && val && !isNegativeMiss(val)) records.set(id, val);
+          }
+          if (rows.length < batchSize) resolve();
+          else read(IDBKeyRange.lowerBound(rows[rows.length - 1].id, true));
+        };
+      };
+      tx.onabort = () => reject(tx.error);
+      read();
+    });
+  }
+  signal.throwIfAborted();
+  for (const [id, info] of memoryMap) if (!isNegativeMiss(info)) records.set(id, info);
+  return Array.from(records, ([id, info]) => ({ id, uri: 'spotify:track:' + id, info }));
+}
+
 export const idb = {
   db: null as IDBDatabase | null,
   initPromise: null as Promise<void> | null,
@@ -326,15 +367,23 @@ export const idb = {
       await new Promise<void>((resolve, reject) => {
         const transaction = db.transaction([TRACKS_STORE], 'readwrite');
         const store = transaction.objectStore(TRACKS_STORE);
-        const request = store.clear();
-        request.onsuccess = () => resolve();
-        request.onerror = (e: any) => reject(e?.target?.error || e);
+        // Manual corrections share this store with Spotify data. Keep them (including
+        // the original reading used for Reset) even if they've left the memory LRU.
+        const request = store.openCursor();
+        request.onsuccess = () => {
+          const cursor = request.result;
+          if (!cursor) return;
+          if (!isManual(cursor.value.val)) cursor.delete();
+          cursor.continue();
+        };
+        transaction.oncomplete = () => resolve();
         transaction.onabort = (e: any) =>
           reject(e?.target?.error || new Error('IDB clear aborted'));
       });
     } catch (error) {
       console.warn('Diaton: IndexedDB clear failed', error);
       idb.reset();
+      throw error;
     }
   },
   get: async (id) => {
@@ -711,9 +760,11 @@ export function initTrackDb() {
 }
 
 export async function clearAllCache() {
-  memoryMap.clear();
-  negativeMap.clear();
   await idb.clear();
+  for (const [id, info] of memoryMap) {
+    if (!isManual(info)) memoryMap.delete(id);
+  }
+  negativeMap.clear();
   for (const hook of cacheClearHooks) {
     try {
       hook();
@@ -740,7 +791,7 @@ export async function setTrackManualOverride(
   }: { key?: number | null; mode?: number | null; tempo?: number | null } = {},
 ) {
   if (!id) return null;
-  const existing = trackDb[id] ?? getNegativeMiss(id);
+  const existing = trackDb[id] ?? (await idb.get(id)) ?? getNegativeMiss(id);
   const prev = existing && !isNegativeMiss(existing) ? existing : null;
 
   const next: Record<string, any> = prev
@@ -810,7 +861,7 @@ export async function setTrackManualOverride(
  */
 export async function clearTrackManualOverride(id: string) {
   if (!id) return null;
-  const prev = trackDb[id];
+  const prev = trackDb[id] ?? (await idb.get(id));
   if (!prev || (!prev.manualOverride && prev.keySource !== 'user' && prev.tempoSource !== 'user')) {
     return prev ?? null;
   }

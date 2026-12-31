@@ -14,6 +14,7 @@ import {
   setFilter,
   syncNowPlayingFilter,
   toggleMatchNowPlaying,
+  toggleFilter,
 } from '../src/tracklist/filter.ts';
 
 function makeRow(uri) {
@@ -407,4 +408,6 @@ test('applyFilterToRow skips document queries when no filter is active and respe
   CONFIG.pitchWindow = 0;
   setFilter('8A', { tempo: 128 });
   assert.equal(getFilterState().tempo, null, 'pitchWindow 0 filters by key only');
+  toggleFilter('8A', { tempo: 128 });
+  assert.equal(getActiveFilter(), null, 'another click turns a configured key-only filter off');
 });

@@ -180,6 +180,92 @@ export function decodeBatchedEntries(buf) {
   return entries;
 }
 
+// Only parse the display fields for requested titles. Normal analysis batches skip
+// artist and cover decoding, even for very large playlists.
+function readName(buf: Uint8Array, start: number, end: number) {
+  let name = '';
+  walkFields(buf, start, end, (field, wire, pos, limit) => {
+    if (field === 2 && wire === WIRE_LENGTH_DELIMITED) {
+      const [value, next] = readString(buf, pos, limit);
+      name = value;
+      return next;
+    }
+  });
+  return name;
+}
+
+function readAlbumCover(buf: Uint8Array, start: number, end: number) {
+  let cover = '';
+  const readImage = (a: number, b: number) => {
+    walkFields(buf, a, b, (field, wire, pos, limit) => {
+      if (field !== 1 || wire !== WIRE_LENGTH_DELIMITED) return;
+      const [from, to, next] = readLengthDelimited(buf, pos, limit);
+      if (to - from === 20) {
+        const hex = Array.from(buf.subarray(from, to), (byte) =>
+          byte.toString(16).padStart(2, '0'),
+        ).join('');
+        cover = 'https://i.scdn.co/image/' + hex;
+      }
+      return next;
+    });
+  };
+  walkFields(buf, start, end, (field, wire, pos, limit) => {
+    if (cover || wire !== WIRE_LENGTH_DELIMITED || (field !== 9 && field !== 17)) return;
+    const [a, b, next] = readLengthDelimited(buf, pos, limit);
+    if (field === 9) readImage(a, b);
+    else
+      walkFields(buf, a, b, (n, w, p, l) => {
+        if (cover || n !== 1 || w !== WIRE_LENGTH_DELIMITED) return;
+        const [from, to, after] = readLengthDelimited(buf, p, l);
+        readImage(from, to);
+        return after;
+      });
+    return next;
+  });
+  return cover;
+}
+
+export function decodeTrackDetails(buf: Uint8Array) {
+  return decodeBatchedEntries(buf).map(({ id, start, end }) => {
+    const artists: string[] = [];
+    let title = '',
+      album = '',
+      cover = '';
+    let duration_ms: number | null = null;
+    walkFields(buf, start, end, (field, wire, pos, limit) => {
+      if (field === 7 && wire === WIRE_VARINT) {
+        const [value, next] = readVarint(buf, pos, limit);
+        const duration = decodeZigZag(value);
+        if (duration > 0) duration_ms = duration;
+        return next;
+      }
+      if (wire !== WIRE_LENGTH_DELIMITED) return;
+      if (field === 2) {
+        const [value, next] = readString(buf, pos, limit);
+        title = value;
+        return next;
+      }
+      if (field === 3 || field === 4) {
+        const [a, b, next] = readLengthDelimited(buf, pos, limit);
+        const name = readName(buf, a, b);
+        if (field === 3) {
+          album = name;
+          cover = readAlbumCover(buf, a, b);
+        } else if (name) artists.push(name);
+        return next;
+      }
+    });
+    return {
+      id,
+      title,
+      artist: artists.join(', '),
+      album,
+      ...(cover ? { cover } : {}),
+      duration_ms,
+    };
+  });
+}
+
 /** Decode extended-metadata kind 10 (Track v4) into `{ id, popularity, release_date, isrc, duration_ms }`. */
 export function decodeExtendedMetadataResponse(buf) {
   const entries = decodeBatchedEntries(buf);

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { shouldSkipStartup, startupApisReady, tryOptional } from '../src/main.ts';
+import { scriptSource, shouldSkipStartup, startupApisReady, tryOptional } from '../src/main.ts';
 
 const complete = () => ({
   showNotification: () => {},
@@ -43,6 +43,17 @@ test('one optional piece failing is logged and does not stop startup', (t) => {
   assert.equal(result, undefined);
   assert.equal(logged.mock.callCount(), 1);
   assert.match(String(logged.mock.calls[0].arguments[0]), /^Diaton: settings menu/);
+});
+
+test('Spotify serves local extensions over HTTPS and Marketplace scripts from another origin', () => {
+  const host = 'https://xpui.app.spotify.com';
+  assert.equal(scriptSource(host + '/extensions/diaton.js', host), 'local');
+  assert.equal(scriptSource('extensions/diaton.js', host), 'local');
+  assert.equal(
+    scriptSource('https://cdn.jsdelivr.net/gh/akarm13/diaton@dist/diaton.js', host),
+    'remote',
+  );
+  assert.equal(scriptSource('https://example.org/extensions/diaton.js', host), 'remote');
 });
 
 test('shouldSkipStartup blocks older cached bundles and duplicate remote copies when local is active', () => {

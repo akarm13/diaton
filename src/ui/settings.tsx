@@ -478,11 +478,15 @@ export function SettingsDialog({ initialSection = null }: { initialSection?: str
           <Section title="Maintenance" />
           <ActionRow
             label="Cached track data"
-            hint="Clears stored key/BPM data so it is fetched again."
+            hint="Refresh Spotify data. Your manual key and BPM corrections are kept."
             buttonLabel="Clear"
             onClick={async () => {
-              await clearAllCache();
-              Spicetify.showNotification('Diaton cache cleared');
+              try {
+                await clearAllCache();
+                Spicetify.showNotification('Diaton cache cleared');
+              } catch {
+                Spicetify.showNotification('Could not clear the track cache. Please retry.', true);
+              }
             }}
           />
           <ResetRow />

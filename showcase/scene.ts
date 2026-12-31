@@ -8,6 +8,7 @@ import { initStyles } from '../src/ui/styles.ts';
 import { renderCell } from '../src/tracklist/column.ts';
 import { initKeyPopover } from '../src/ui/popover.ts';
 import { setFilter } from '../src/tracklist/filter.ts';
+import { openTransitionRadio } from '../src/transition/radio.tsx';
 import { openSetBuilder } from '../src/setbuilder/builder.tsx';
 import { mountNowPlaying, updateNowPlayingWidget } from '../src/player/nowPlaying.ts';
 import { createChip } from '../src/ui/chip.ts';
@@ -403,6 +404,9 @@ async function run() {
   } else if (scene === 'filter') {
     await app();
     setFilter('8A');
+  } else if (scene === 'radio') {
+    await app();
+    openTransitionRadio(uriOf(TRACKS[1]));
   } else if (scene === 'builder') {
     await app();
     await openSetBuilder(uriOf(TRACKS[0]));

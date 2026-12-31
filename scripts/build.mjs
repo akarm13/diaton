@@ -11,6 +11,7 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import esbuild from 'esbuild';
+import { plannerWorker } from './planner-worker.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, '..');
@@ -80,6 +81,7 @@ const buildOptions = {
   },
   logLevel: 'info',
   plugins: [
+    plannerWorker,
     cssMinifyPlugin,
     {
       name: 'diaton-post-build',

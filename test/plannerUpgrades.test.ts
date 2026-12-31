@@ -60,6 +60,36 @@ test('findBridgeCandidates and plannerSession.bridgeSeam resolve a 2-hop harmoni
   assert.equal(after.manual, true);
 });
 
+test('a bridge cannot shift a locked slot and excluded tracks survive draft restore', async () => {
+  const tracks = [
+    makeTrack('a', 9, 0, 122),
+    makeTrack('c', 11, 0, 134),
+    makeTrack('lock', 6, 0, 133),
+    makeTrack('b', 4, 0, 128),
+  ];
+  const planner = createPlannerSession(tracks);
+  planner.restoreDraft({
+    orderedUris: tracks.map((t) => t.uri),
+    lockedUris: [tracks[2].uri],
+    manual: true,
+  });
+  assert.deepEqual(planner.suggestBridges(1), []);
+  assert.deepEqual(planner.bridgeSeam(1, tracks[3]).ordered, tracks);
+  const pool = [
+    makeTrack('p', 9, 0, 124),
+    makeTrack('q', 4, 0, 125),
+    makeTrack('out', 3, 0, 99),
+    makeTrack('r', 4, 0, 126),
+  ];
+  const saved = createPlannerSession(pool).toggleExcludeOutliers();
+  assert.equal(saved.excludedCount, 1);
+  await savePlannerDraft('exclusions', saved);
+  const restored = createPlannerSession(pool);
+  restored.restoreDraft(await loadPlannerDraft('exclusions'));
+  assert.equal(restored.reorder().ordered.length, 3);
+  assert.equal(restored.toggleExcludeOutliers().ordered.length, 4);
+});
+
 test('builder and planner drafts persist, reload, restore session state, and clear cleanly', async () => {
   resetMemoryDraftsForTests();
   const t1 = makeTrack('d1', 9, 0, 124);
