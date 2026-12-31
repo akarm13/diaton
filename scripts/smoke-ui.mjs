@@ -118,6 +118,15 @@ const CHECKS = [
     },
   },
   {
+    scene: 'market-wheel',
+    verify(html) {
+      assert.match(html, /<canvas /, 'The README key wheel renders');
+      assert.match(html, /data-camelot="8A"[^>]*aria-expanded="true"/, 'The 8A badge opens');
+      assert.match(html, /class="[^"]*crate-popover__keys[^"]*"/, 'The scale keyboard renders');
+      assert.match(html, /E minor/, 'The popover names the second track’s key');
+    },
+  },
+  {
     scene: 'market-plan',
     verify(html) {
       assert.match(html, /data-crate-focus="arc:warmup-peak"[^>]*aria-pressed="true"/);

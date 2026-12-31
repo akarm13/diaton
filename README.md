@@ -1,220 +1,316 @@
-# Diaton
+<a id="diaton"></a>![Diaton — Hear what mixes next. Two records labeled 8A at 124 BPM and 9A at 125 BPM.](img/marketplace-cover.png)
 
-**Key and BPM for people who mix.** Diaton is a Spicetify extension that puts every track's key and
-tempo in your Spotify track lists. Right-click a song to find compatible transitions with
-[Transition Radio](#transition-radio), or plan a full set from a playlist.
+# Diaton for Spotify
 
-![Diaton's key popover open on a playlist](img/popover.png)
+Diaton is a Spicetify extension for Spotify desktop. See key and BPM in your playlists, hear how
+two tracks blend, or turn a playlist into a DJ set.
 
-It is built to disappear into the client: Spotify's own type scale, radii and colours, one design
-token layer, and the theme's colours wherever Spicetify sets them. The reasoning is in
-[docs/DESIGN.md](docs/DESIGN.md).
-
-## What it does
-
-### Key and tempo in every row
-
-`Am (8A) · 124 BPM`: the written key leads and the Camelot code follows. Badge colours follow the
-Mixed In Key wheel, so they match the DJ software you already use. Hover or focus a badge for the
-scale popover:
-
-- the key in full with the tempo to one decimal and its other reading (`127.6 BPM · 63.8 half-time`)
-- the scale on a one-octave keyboard, its notes spelled properly (`F♯ major` gets an `E♯`, not an
-  `F`), with a copy button
-- the four keys it mixes with, each named by its move (−1, +1, relative, +2 energy); click one to
-  show the tracks that mix with it
-- **Show matches** and **Build a set**, and a line that says how far to trust the key. Spotify has
-  two analyses of every track, and Diaton keeps both: the note says whether they agree, or what the
-  other one says (the relative key, a fifth away, or something else entirely)
-
-When the two analyses really disagree, the badge in the row carries a small `?`. Turn that off under
-**Behaviour → Mark uncertain keys**.
-
-### Filter by what mixes
-
-Click a key badge and every track that clashes dims. The filter checks key and tempo together: a
-track has to be harmonically compatible and within ±6% BPM, counting half and double time. Shift-click
-a badge to filter on key alone. Esc clears it, and the column header shows the active filter and how
-many tracks match.
-
-![The compatible-key filter dimming tracks that clash with 8A](img/filter.png)
-
-### Transition Radio
-
-Right-click a Spotify track and choose **Find transitions**. When both songs are in memory, the
-menu shows how well **Now Playing → selected song** fits. The drawer checks that pair independently
-of the playlist and explains the key movement, tempo change, half- or double-time match and any
-meter warning. Opening it leaves playback and the queue alone.
-
-- **Into this song** ranks possible openers. **After this song** ranks what could follow.
-  Direction matters. A two-step lift on the Camelot wheel becomes a two-step drop in reverse.
-- **Ideal** means the same key, a relative key or one step on the wheel, within 2% tempo after
-  half/double adjustment, with matching known meters and no conflicting analyses. **Compatible**
-  covers other clean mixes within 6%. **Workable** calls for a listen. A **Clash** may show a
-  bridge that fits both sides. Missing key or tempo data gives **Unknown**.
-- **Find in** starts with this list. You can choose all locally analyzed tracks, Liked Songs, a
-  playlist or Spotify Song Radio when available. Other playlists and Liked Songs use up to 2,000
-  recent tracks each. Song Radio requests the selected song’s station only when you choose it.
-- **Hear mix** previews the two songs with Spotify’s native Mix engine. Diaton prefers a beatmatched
-  crossfade and shows **Crossfade only** when Spotify can overlap the songs without matching beats.
-  When the preview ends, you cancel, or you close the drawer, Spotify returns to your previous
-  position and keeps paused music paused. Choosing a different song takes precedence.
-  The same controls work in Set Builder and Set Planner. If your client or the pair doesn’t
-  support a Mix preview, Diaton tells you and leaves playback alone.
-- **Queue** adds one song. **Queue both** adds the bridge followed by the selected song.
-  **Explore** uses a match as the new reference, and **Back** returns to the previous song.
-
-![Transition Radio comparing Now Playing with the selected track and ranking songs that lead into it](img/transition-radio.png)
-
-### Build a set
-
-Right-click a track → **Build a set from this track** opens a side panel that ranks the rest of the
-list by key fit, tempo and energy. **Add** queues a pick instead of interrupting what is playing,
-**Preview** plays it, and tracks already in the set are never suggested twice. Steer it with
-**Steady**, **Build** or **Cool down**, and ask for more with **Show more**.
-
-**Suggest from** widens the search beyond the page: Liked Songs, or any of your playlists. Choosing
-one loads nothing until you press **Load**, because it fetches key data for every track in it; a
-source longer than 2,000 tracks is read up to that many, and the panel says so. Then:
-
-- **Save as new playlist**: never touches the playlist you started from
-- export as **M3U8**, **Rekordbox XML** or **CSV**, with key and BPM included. Tracks the download
-  helper has saved are written as those files, so Rekordbox and players can load them; the rest are
-  listed by name, key and BPM, and the export tells you how many it could link
-
-![The set builder ranking what follows the current track](img/set-builder.png)
-
-**Order this list as a set** sequences a whole playlist (or the tracks you selected) so each track
-mixes into the next, shaped as **Smooth**, **Warm-up → Peak**, **Peak → Cooldown**, **Wave**,
-**Staircase**, or **Tempo ramp**. A collapsed **Options** bar holds harmonic style (Classic,
-Dynamic, or Tempo-first), set length (All, 30m, 60m, or 90m), artist spacing (Off, No repeats, or
-Spread), and mood direction (Dark → Bright or Bright → Dark when at least half of the tracks have
-mood data). The order is yours to change: drag a row, or press Alt+↑ / Alt+↓ on it, and the
-transitions are re-scored as you go. **Start here** and **End here** pin the ends, and **Lock in
-place** holds a track where it is. Once you have moved something Diaton leaves your order alone
-until you press **Re-order**, which works around whatever is pinned or locked. The result can be
-queued, saved as a new playlist, or exported. On editable playlists, an opt-in **Reorder this
-playlist** button applies the planned order in place after an inline confirmation (disclosing any
-unanalyzed items moving to the end), keeps track `added_at` metadata intact, supports cancelling
-mid-run, and records a local undo snapshot so **Undo reorder** can restore the previous order (or
-save it as a backup playlist if the playlist changed in the meantime). Tracks Spotify has no key or
-BPM for cannot be placed. The panel lists them. Large sets run in a background worker when the
-client supports it. A partial playlist can be previewed but cannot be reordered in place.
-
-### Now playing and what's next
-
-The player bar shows the current key and tempo, then the next track in your queue: its key as a
-small badge and an icon for how well it mixes, a green check for a good mix, a grey level for
-workable, an amber triangle for a clash, with the reason (key, tempo or meter) beside it. Hover it
-for the move and the pitch change.
-
-![Diaton's card in the player bar, with the next track's fit](img/now-playing.png)
-
-### Lossless downloads (optional)
-
-Right-click a track → **Download lossless** and a lossless copy from Tidal lands in a folder on your
-computer, with the key and BPM in its tags so Rekordbox and Serato pick them up, or as CDJ-safe AIFF.
-
-Spotify cannot run programs, so a small helper does the downloading. Two commands install it, and
-**Settings → Downloads** walks you through them as a checklist that ticks itself off, including a
-**Sign in to Tidal** button. You need a Tidal subscription. Everything else in Diaton works without the
-helper. Multi-track downloads from the right-click menu and the set planner share one appendable
-queue with a floating `Downloading X of Y (Z left)` status pill (mirrored in the set planner footer
-while open) and a **Cancel** button. The full guide is [docs/HELPER.md](docs/HELPER.md).
-
-![The download setup checklist in Diaton's settings](img/setup.png)
+[Install](#install) · [Hear a mix](#transition-radio) · [Match keys](#key-and-tempo-in-every-row) · [Plan a set](#build-a-set) · [Code](#development)
 
 ## Install
 
-### Spicetify Marketplace
+<a id="spicetify-marketplace"></a>
+In [Spicetify Marketplace](https://spicetify.app/docs/getting-started#marketplace), choose
+**Extensions**, search for **Diaton** and click **Install**. Open a playlist to see the new badges.
 
-Search for **Diaton** in the Marketplace and click **Install**.
+<details>
+<summary>Manual setup, removal and Crate upgrades</summary>
 
 ### Manually
 
-Download `diaton.js` from the [latest release](https://github.com/akarm13/diaton/releases/latest)
-and copy it into your Spicetify extensions folder:
+Download [diaton.js](https://github.com/akarm13/diaton/releases/latest/download/diaton.js) from
+the [latest release](https://github.com/akarm13/diaton/releases/latest). Copy it to your
+Spicetify extensions folder.
 
-| Platform      | Path                              |
-| ------------- | --------------------------------- |
-| Linux / macOS | `~/.config/spicetify/Extensions/` |
-| Windows       | `%appdata%\spicetify\Extensions\` |
+| Platform        | Folder                            |
+| --------------- | --------------------------------- |
+| Linux and macOS | `~/.config/spicetify/Extensions/` |
+| Windows         | `%appdata%\spicetify\Extensions\` |
 
-Then enable it:
+Enable the extension with these commands.
 
 ```sh
 spicetify config extensions diaton.js
 spicetify apply
 ```
 
-To remove it, run `spicetify config extensions diaton.js-` and apply again.
+To remove a manual install or switch to Marketplace, disable the local copy first.
 
-**Upgrading from Crate:** Diaton was called Crate up to 3.1.0. Your settings and cached track data
-carry over, but the file has a new name. Remove the old one with `spicetify config extensions crate.js-`
-(`crate.mjs-` if you were on 3.0.x) before enabling `diaton.js`, or both will load.
+```sh
+spicetify config extensions diaton.js-
+spicetify apply
+```
+
+**Upgrading from Crate?** Diaton was called Crate through version 3.1.0. Your settings and cached
+track data carry over. Before enabling Diaton, run `spicetify config extensions crate.js-`
+(`crate.mjs-` for 3.0.x) and apply the change to avoid loading both copies.
+
+</details>
+
+<a id="what-it-does"></a>
+
+## Transition Radio
+
+Play a song, right-click another and choose **Find transitions**. Click **Hear mix** to preview
+the crossfade with Spotify Mix. When it ends, you’re back where you left off.
+
+![Transition Radio rates Glasshouse into Tidal Lock as Ideal and offers Hear mix and Queue song.](img/marketplace-radio.png)
+
+**Why did this pair get an Ideal rating?** Glasshouse is in A minor at 124 BPM. Tidal Lock is in
+E minor at 125 BPM. That’s one step on the Camelot wheel and a tempo change of just 0.8%.
+
+Choose **Into this song** to find openers or **After this song** to find what could follow.
+Try **Find in → Spotify Song Radio** to rank tracks from the song’s station when available.
+Browsing leaves your queue alone.
+
+<details>
+<summary>How Diaton rates a transition</summary>
+
+When both songs are already in memory, the menu shows how the current track fits the selected one.
+The drawer explains the key change, tempo difference, half-time or double-time match and any
+time signature warning. Direction matters. A two-step lift becomes a two-step drop in reverse.
+
+| Rating         | What it means                                                                                                                             |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| **Ideal**      | Same key, relative key or one step on the wheel, within 2% tempo. Both time signatures are known and match, with no conflicting readings. |
+| **Compatible** | Another clean match within 6% tempo, accounting for half and double time.                                                                 |
+| **Workable**   | The change is more noticeable. Try **Hear mix** before queuing.                                                                           |
+| **Clash**      | Check the key, tempo or time signature. Diaton may suggest a bridge track that fits both songs.                                           |
+| **Unknown**    | Key or tempo data is missing.                                                                                                             |
+
+[See the full list of ranked tracks](img/transition-radio.png)
+
+</details>
+
+<details>
+<summary>Song sources and queue controls</summary>
+
+Start with **This list**, search **All analyzed tracks** on your device, or choose Liked Songs
+or another playlist. Diaton reads up to 2,000 tracks from each additional playlist or Liked Songs.
+It only requests a Spotify Song Radio station when you select that source.
+
+**Explore** makes a suggestion your new reference track. **Back** takes you to the previous one.
+**Queue song** adds the selected track. If Diaton suggests a bridge, **Queue both** adds the bridge
+first and the selected song second.
+
+</details>
+
+<details>
+<summary>Beatmatching and playback after a preview</summary>
+
+Diaton asks Spotify for a beatmatched crossfade. **Crossfade only** means Spotify can overlap the
+tracks but can’t align their beats. If the pair or your Spotify client doesn’t support previews,
+Diaton lets you know and leaves playback alone.
+
+When the preview ends, you cancel it or you close the drawer, Spotify returns to your previous
+position. Paused music stays paused. If you choose a different song, that choice takes priority.
+**Hear mix** also works between adjacent tracks in Set Builder and Set Planner.
+
+</details>
+
+## Key and tempo in every row
+
+Hover over a key badge or focus it with the keyboard to see the scale and matching keys.
+For **Glasshouse**, the badge reads **Am (8A)**. Look one step clockwise and you’ll find
+**Em (9A)**, the key of **Tidal Lock**.
+
+![The Camelot wheel highlights 8A and 9A beside Diaton’s A minor popover, which lists E minor as the +1 move.](img/readme-wheel.png)
+
+**Click a badge** to dim tracks that clash in key or fall outside the default ±6% tempo window.
+Use <kbd>Shift</kbd> + click to match by key alone. Press <kbd>Esc</kbd> to clear the filter.
+
+<details>
+<summary>Key details, filters and manual edits</summary>
+
+### Filter by what mixes
+
+The column header shows the active filter and the number of matches. Diaton accounts for half and
+double time, so a 62 BPM track can match a 124 BPM track. Change the tolerance in
+**Diaton settings → Display & Fields → BPM filter window**.
+
+The badge colors follow the Mixed In Key wheel. The popover shows the full key, tempo to one
+decimal place and an alternate reading like `127.6 BPM · 63.8 half-time`. Copy the scale notes
+from the keyboard or choose one of four moves. From 8A, these are 7A and 9A (neighbors),
+8B (relative major) and 10A (+2 energy). Click a key to see what mixes with it.
+
+Use **Show matches** to filter the current list or **Build a set** to start picking tracks.
+A `?` marks a key when Spotify’s readings disagree substantially. Check the comparison in the
+popover and use **Edit** to correct the key or BPM. To hide the marker, switch off
+**Display & Fields → Mark uncertain keys**.
+
+[Full playlist view](img/popover.png) · [Filtered playlist](img/filter.png) · [How harmonic mixing works](docs/HARMONIC-MIXING.md)
+
+</details>
+
+<details>
+<summary>Up next in the player bar</summary>
+
+### Now playing and what's next
+
+The player bar shows the current key and tempo alongside the next track’s key. A green check
+means a good mix, a gray level means workable and an amber triangle flags a clash in key, tempo
+or time signature. Hover for the key move and pitch change.
+
+![Glasshouse at 124 BPM in 8A with a good mix indicator for the next song in 9A.](img/now-playing.png)
+
+</details>
+
+## Build a set
+
+Right-click a track and choose **Build a set from this track** to pick songs one by one.
+To sequence a whole playlist or a selection, choose **Order this list as a set**.
+
+![Set Planner shows a nine-track Warm-up to Peak set that climbs from 120 to 128 BPM.](img/marketplace-plan.png)
+
+In this nine-track set, **Warm-up → Peak** takes you from 120 to 128 BPM. Drag a track to a new
+spot and Diaton checks the transitions on both sides. Queue the set, save a new playlist or export
+to **Rekordbox XML**, **M3U8** or **CSV**.
+
+<details>
+<summary>Picking the next track in Set Builder</summary>
+
+Set Builder ranks tracks by key, tempo and energy. Choose **Steady**, **Build** or **Cool down**
+to steer the suggestions. Tracks already in the set drop out of the results. Preview a candidate
+or add it to the end of the set to queue it without interrupting playback.
+
+Under **Suggest from**, choose Liked Songs or a playlist and press **Load** to fetch key data.
+Diaton reads up to 2,000 tracks per source and flags longer lists.
+
+![Set Builder ranks the tracks that could follow Glasshouse.](img/set-builder.png)
+
+</details>
+
+<details>
+<summary>Set length, energy and pinned tracks</summary>
+
+Choose **Smooth**, **Warm-up → Peak**, **Peak → Cooldown**, **Wave**, **Staircase** or
+**Tempo ramp**. Open **Options** to fine-tune the plan.
+
+| Option         | Choices                                                                     |
+| -------------- | --------------------------------------------------------------------------- |
+| Harmonic style | Classic, Dynamic or Tempo-first                                             |
+| Set length     | All tracks, 30, 60 or 90 minutes                                            |
+| Artist spacing | Off, No repeats or Spread                                                   |
+| Mood           | Dark → Bright or Bright → Dark when at least half the tracks have mood data |
+
+Use **Start here** and **End here** to pin either end or **Lock in place** to hold a track in the
+middle. Drag a row or press <kbd>Alt</kbd> + <kbd>↑</kbd> or <kbd>↓</kbd> to move it. Diaton
+keeps your edits until you press **Re-order**, which works around pinned and locked tracks.
+
+The panel lists tracks it couldn’t place because they lack a key or BPM. Large sets run in a
+background worker where supported.
+
+</details>
+
+<details>
+<summary>Saving, exporting and undoing a reorder</summary>
+
+**Save as new playlist** preserves the original. Exports include key and tempo. Where the optional
+helper has a matching local file, Diaton links to it so a player or Rekordbox can load it.
+The export reports how many tracks it could link and lists the others by name, key and BPM.
+
+To change an editable playlist in place, choose **Reorder this playlist** and review the
+confirmation. It flags unanalyzed items that will move to the end. You can cancel while it runs.
+Diaton preserves each track’s date added and saves the previous order locally. A partially loaded
+playlist can be previewed but can’t be reordered in place.
+
+Use **Undo reorder** to restore the old order. If the playlist has changed since the reorder,
+you can save the snapshot as a backup playlist instead.
+
+</details>
 
 ## Settings
 
-Profile menu → **Diaton settings**. Changes apply straight away, with no reload.
+Open your profile menu and choose **Diaton settings**. Changes take effect immediately.
+Use **Display & Fields** for badges, tempo tolerance, extra columns and the player bar.
+**Status & Reset** lets you copy diagnostics and clear cached data while keeping manual edits.
 
-| Tab              | What is there                                                                                                                |
-| ---------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| Display & Fields | Live badge preview, column/Now Playing layout, badge style, key/BPM/pitch tolerance, popover, and metadata fields            |
-| Downloads        | Local helper checklist (and updates), download format (Hi-Res FLAC / 16-bit FLAC / AIFF / WAV / MP3 / AAC), recent downloads |
-| Status & Reset   | Key-data health, **Copy diagnostics**, clear cached data while keeping manual key and BPM edits, reset settings              |
+<details>
+<summary>Optional downloads and local files</summary>
 
-With the local helper, files are written straight into `~/Music/Diaton` (change it with
-`diaton-helper setup --dir`), and recent downloads have a **Show** button that opens the folder.
+### Lossless downloads (optional)
 
-**With a remote bridge** ([docs/BRIDGE.md](docs/BRIDGE.md)), files have to come back to this computer.
-**Downloads folder** uses the File System Access API: pick a folder once and finished files are
-written there by name. Spotify's embedded browser can drop a plain download without an error, so
-Diaton never claims a file landed when it cannot know, and recent jobs have a **Copy link** button
-whose signed link works in any browser for an hour.
+Key detection, **Hear mix** and set planning work without the helper. For downloads, you’ll need
+a Tidal subscription and the [local helper](docs/HELPER.md) or a [remote bridge](docs/BRIDGE.md).
 
-## Where the data comes from
+Open **Downloads** for the setup checklist, **Sign in to Tidal**, helper updates and recent jobs.
+Right-click a song and choose **Download track**. Format options include Hi-Res FLAC, 16-bit FLAC,
+AIFF, WAV, MP3 and AAC. The helper can tag files with key and BPM for DJ software.
 
-Key and tempo come from the `AUDIO_ATTRIBUTES_V2` trait, the data Spotify's own mixing view reads,
-so Diaton's column agrees with Spotify's. The older `audio-features` endpoint fills in what that
-lacks, along with energy and the other descriptors, and its key and tempo are kept as a second
-opinion: whether the two agree is the only measure of confidence there is. Results are cached on your machine (memory plus
-IndexedDB). A track Spotify has no data for is not asked about again for 24 hours; a request that
-merely failed is not remembered that way and is tried again. Diaton backs off when Spotify
-rate-limits it. Nothing is sent anywhere except Spotify
-and, if you use downloads, the helper on your own computer or your own bridge.
+Multiple selections and sets share a queue. Add more tracks while it’s running, check progress
+in the floating indicator or the planner footer, or press **Cancel**.
+
+- **Local helper** writes to `~/Music/Diaton` by default. Change it with `diaton-helper setup --dir`.
+  In recent downloads, choose **Show** to open the folder.
+- **Remote bridge** transfers files back to this computer. Use **Downloads folder** to choose a
+  destination through the File System Access API. If Spotify’s embedded browser drops a download,
+  **Copy link** gives you a signed link that works in a browser for one hour.
+
+![The optional helper setup checklist in Diaton settings.](img/setup.png)
+
+</details>
+
+<details>
+<summary>Data sources and local storage</summary>
+
+### Where the data comes from
+
+Diaton reads key and tempo from Spotify’s `AUDIO_ATTRIBUTES_V2`, the data used in Spotify’s
+mixing view. The older `audio-features` endpoint fills gaps and supplies energy and other
+descriptors. When both readings are available, Diaton compares them. Agreement is a useful clue,
+but either reading can be wrong.
+
+Diaton caches results locally in memory and IndexedDB. If Spotify has no data for a song,
+Diaton checks again after 24 hours. It retries failed requests separately and backs off when
+Spotify rate-limits requests. Track analysis uses Spotify. Optional downloads use the helper
+or bridge you configure.
+
+</details>
 
 ## Development
 
+Use Node.js 24 to match [CI](.github/workflows/ci.yml). The extension builds from
+[`src/index.ts`](src/index.ts) with esbuild and the [Spicetify types](src/types/spicetify-globals.d.ts).
+
 ```sh
 npm ci
-npm test              # unit tests (node:test, run directly from TypeScript)
-npm run typecheck     # tsc against official Spicetify globals.d.ts
-npm run build             # minified esbuild bundle -> dist/diaton.js
-npm run install:spicetify # bundle -> dist/diaton.js and copy into Spicetify Extensions
-npm run watch             # rebuild into Spicetify's Extensions folder on save
-npm run assets        # regenerate the screenshots in img/
-npm run format        # prettier
+npm test
+npm run build
 ```
 
-Diaton bundles directly with `esbuild` (`scripts/build.mjs`) using `src/index.ts` as its entry point
-and official Spicetify TypeScript declarations (`src/types/spicetify-globals.d.ts`). `npm run build`
-writes the minified IIFE bundle to `dist/diaton.js` (not committed); `npm run install:spicetify` also
-copies it straight into your Spicetify `Extensions/` folder. CI runs the tests, the typecheck, the
-build, the formatting check, and the Python `helper/` unit tests.
+<details>
+<summary>Local installation, testing and screenshots</summary>
 
-**Marketplace releases.** The [release workflow](.github/workflows/release.yml) publishes
-`diaton.js` to the `dist` branch on a version tag. Once GitHub serves the new bundle, the
-`refresh-marketplace` job purges that file from jsDelivr. It checks the published SHA-256 against
-the primary URL and the timestamped URLs that Marketplace loads from both mirrors. If the plain
-fallback URL still serves an older copy, the job reports a warning. To refresh the latest release
-again, choose **Actions → Release → Run workflow** on `main`. This leaves the release and tag intact.
+```sh
+npm run typecheck           # Check TypeScript
+npm run test:ui             # Run the headless Chrome smoke tests
+npm run format:check        # Check formatting
+npm run format              # Apply Prettier
+npm run install:spicetify   # Build and copy into Spicetify’s Extensions folder
+npm run watch               # Rebuild into Extensions on save
+npm run assets              # Regenerate the screenshots in img/
+```
 
-**Screenshots** are rendered from Diaton's real components, not mocked up. `showcase/` feeds invented
-tracks through the shipping cell, popover, set builder and player code, and `npm run assets` has
-headless Chrome capture each scene. Set `CHROME=/path/to/chrome` if Chrome is not in the usual place.
+The build writes a minified bundle to `dist/diaton.js`. Git ignores this file.
+CI checks the build, types, formatting, unit tests, UI scenes and Python helper tests.
 
-The Marketplace card and [listing](MARKETPLACE.md) have their own artwork. Rebuild just those images
-with `npm run assets -- preview sleeve market-radio market-plan`.
+The [showcase](showcase/) feeds fictional tracks into Diaton’s own components.
+Set `CHROME=/path/to/chrome` if needed. To rebuild just the cover, product images and card
+used here and in the [Marketplace listing](MARKETPLACE.md), run
+
+```sh
+npm run assets -- preview sleeve market-radio market-wheel market-plan
+```
+
+</details>
+
+<details>
+<summary>Codebase and design decisions</summary>
+
+[Design notes](docs/DESIGN.md) explain how the extension follows Spotify’s type, spacing and
+theme colors. Keep music theory independent of the DOM, configuration and Spicetify. Use
+[CSS tokens](src/styles/tokens.css) and [UI tokens](src/ui/tokens.ts) for colors, sizing,
+radii and timing. Keep network requests in `spotify/` and `data/`.
 
 ```
 ├── src/
@@ -224,7 +320,7 @@ with `npm run assets -- preview sleeve market-radio market-plan`.
 │   ├── spotify/            everything that talks to Spotify or the helper/bridge
 │   │   ├── uri.ts          Spicetify.URI wrapper for track & playlist URIs
 │   │   ├── metadata.ts     audio features + extended metadata, cache v3, rate-limit backoff
-│   │   ├── audioAttributes.ts  AUDIO_ATTRIBUTES_V2 fallback for key and BPM
+│   │   ├── audioAttributes.ts  AUDIO_ATTRIBUTES_V2 key and BPM readings
 │   │   ├── client.ts       extended-metadata transport, timeouts, HTTP errors
 │   │   ├── wire.ts, decoders.ts, protobuf.ts  zero-dependency protobuf codec
 │   │   ├── contextTracks.ts  the whole list on the page, not just the rendered rows
@@ -232,10 +328,10 @@ with `npm run assets -- preview sleeve market-radio market-plan`.
 │   │   ├── queue.ts        batches lookups so a viewport costs one request
 │   │   └── bridge.ts       the download helper/bridge HTTP client
 │   ├── data/               memory + IndexedDB cache, negative cache, health telemetry
-│   ├── music/              pure: no DOM, no config, no Spicetify
+│   ├── music/              pure music theory and transition scoring
 │   │   ├── theory.ts       Camelot wheel, key spelling, scales, tempo readings
 │   │   ├── mixing.ts       what mixes with what, and how well
-│   │   └── format.ts       guarded labels: never "0 BPM" or "undefined"
+│   │   └── format.ts       guarded key and tempo labels
 │   ├── tracklist/          the column, its header, the filter, grid fitting
 │   ├── player/nowPlaying.ts  the player-bar card and Next Up
 │   ├── transition/         Transition Radio, track sources and directional rankings
@@ -245,17 +341,28 @@ with `npm run assets -- preview sleeve market-radio market-plan`.
 │   ├── types/              official Spicetify globals.d.ts + local module declarations
 │   └── utils/dom.ts
 ├── helper/                 optional local Python download helper & remote bridge
-├── scripts/                esbuild build script + Node CSS test loader
+├── scripts/                build, UI tests and Marketplace cache refresh
+├── showcase/               product scenes, diagrams and screenshot capture
 └── test/                   Node native unit & workflow tests
 ```
 
-Rules that keep it that way:
+</details>
 
-- `music/` is pure. It is where a wrong answer is a wrong answer rather than a matter of taste, so it
-  carries the most tests.
-- `src/styles/tokens.css` & `src/ui/tokens.ts` are the only places a colour, size, radius or duration may be written.
-- Nothing outside `spotify/` and `data/` talks to the network.
+<details>
+<summary>Releases and Marketplace cache refreshes</summary>
 
-## License
+On a version tag, the [release workflow](.github/workflows/release.yml) publishes `diaton.js`
+to the `dist` branch. Once GitHub serves the new bundle, `refresh-marketplace` purges it from
+jsDelivr. The job verifies the SHA-256 of the primary URL and the timestamped URLs Marketplace
+loads from both mirrors. It warns if the plain fallback URL still serves an older copy.
 
-MIT. See [LICENSE](https://github.com/akarm13/diaton/blob/main/LICENSE).
+To refresh the latest release again, choose **Actions → Release → Run workflow** on `main`.
+This leaves the release and tag intact.
+
+</details>
+
+<a id="license"></a>
+
+---
+
+[Release notes](https://github.com/akarm13/diaton/releases) · [Report a bug](https://github.com/akarm13/diaton/issues/new) · [MIT license](LICENSE)

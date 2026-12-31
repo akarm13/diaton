@@ -22,6 +22,7 @@ const SCENES = [
   ['preview', 'preview.png', 1000, 1000, 0.6],
   ['sleeve', 'marketplace-cover.png', 800, 344, 1.5],
   ['market-radio', 'marketplace-radio.png', 800, 479, 2],
+  ['market-wheel', 'readme-wheel.png', 800, 448, 2],
   ['market-plan', 'marketplace-plan.png', 800, 344, 2],
   ['icon', 'icon.png', 512, 512, 1],
   ['social', 'social.png', 800, 400, 3.2],

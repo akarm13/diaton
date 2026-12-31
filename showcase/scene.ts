@@ -13,6 +13,7 @@ import { openSetBuilder } from '../src/setbuilder/builder.tsx';
 import { openSetPlanner } from '../src/setbuilder/setlist.tsx';
 import { mountNowPlaying, updateNowPlayingWidget } from '../src/player/nowPlaying.ts';
 import { sleeve } from './sleeve.ts';
+import { keyWheel } from './wheel.ts';
 import { CACHE_SCHEMA_VERSION, trackDb } from '../src/data/trackCache.ts';
 import { MARK_SVG } from '../src/ui/icon.ts';
 import { SettingsDialog, openSettings } from '../src/ui/settings.tsx';
@@ -379,12 +380,17 @@ async function run() {
     icon();
   } else if (scene === 'social') {
     await productSocial();
-  } else if (scene === 'popover') {
-    await app();
+  } else if (scene === 'popover' || scene === 'market-wheel') {
+    const wheel = scene === 'market-wheel';
+    if (wheel) {
+      const track = TRACKS[0];
+      const anchor = renderCell(trackDb[track.id], true, { trackUri: uriOf(track) });
+      document.body.append(keyWheel(), anchor);
+    } else await app();
     initKeyPopover();
     await settle();
     // Headless Chrome never gives an unfocused page focus, so open it the way a hover does.
-    const chip = document.querySelectorAll('.sc-row .crate-chip[data-camelot]')[2];
+    const chip = document.querySelectorAll('.crate-chip[data-camelot]')[wheel ? 0 : 2];
     chip.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }));
   } else if (scene === 'filter') {
     await app();

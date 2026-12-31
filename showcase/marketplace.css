@@ -138,3 +138,19 @@ body[data-scene='market-plan'] .crate-drawer {
 body[data-scene='market-plan'] .crate-drawer__foot {
   display: none;
 }
+
+/* Pair the reference diagram with the same key popover a listener sees on Glasshouse. */
+body[data-scene='market-wheel'] > .crate-info {
+  position: absolute;
+  top: 8px;
+  left: 468px;
+  visibility: hidden;
+}
+body[data-scene='market-wheel'] canvas {
+  position: absolute;
+  top: 24px;
+  left: 36px;
+  width: 400px;
+  border-radius: 50%;
+  box-shadow: 0 16px 36px #150c3370;
+}
