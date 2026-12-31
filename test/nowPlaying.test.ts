@@ -459,6 +459,15 @@ test('Next Up clears stale badge when next track has no key data, and 7A -> 7B i
   const nextUp = widget.querySelector('.crate-nextup');
   assert.ok(nextUp.textContent.includes('7B'));
   assert.ok(nextUp.textContent.includes('good mix'));
+  assert.ok(nextUp.textContent.includes('Next'));
+  globalThis.Spicetify.Platform.PlaylistMixingAPI = {
+    getTransitionPreviewState: () => ({ status: 'playing' }),
+  };
+  await updateNowPlayingWidget();
+  assert.equal(nextUp.textContent, '');
+  delete globalThis.Spicetify.Platform.PlaylistMixingAPI;
+  await updateNowPlayingWidget();
+  assert.ok(nextUp.textContent.includes('good mix'));
 
   // Queue changes to a track with no metadata: Next Up must clear instead of keeping 7B stuck.
   globalThis.Spicetify.Queue.nextTracks = [{ contextTrack: { uri: 'spotify:track:unknownnext' } }];

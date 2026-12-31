@@ -179,8 +179,10 @@ test('the mounted preview draws both labels, countdown, reveal and a new pair wi
   const save = panel.querySelector('button')!;
   let disposed = 0;
   let current = overlap;
+  let stateChange: (state: { status: string }) => void;
   const api = {
     subscribeToPreviewState(cb: any) {
+      stateChange = cb;
       cb({ status: 'playing' });
       return () => disposed++;
     },
@@ -201,7 +203,10 @@ test('the mounted preview draws both labels, countdown, reveal and a new pair wi
   );
   assert.equal(document.querySelector('canvas'), null);
   preview.button.click();
+  const start = document.querySelector<HTMLButtonElement>('.crate-story button')!;
+  assert.equal(start.disabled, true);
   tick();
+  assert.equal(start.disabled, false);
   assert.ok(drawn.includes('One') && drawn.includes('Two'));
   head.style.setProperty('--playhead-position', '49');
   await flush();
@@ -217,6 +222,32 @@ test('the mounted preview draws both labels, countdown, reveal and a new pair wi
   await flush();
   assert.ok(drawn.includes('Different'));
   assert.match(document.querySelector('.crate-ribbons__tools')!.textContent, /14\.77s/);
+  stateChange!({ status: 'stopped' });
+  assert.match(document.querySelector('.crate-ribbons__status')!.textContent, /Ready to export/);
+  start.click();
+  assert.equal(start.getAttribute('aria-expanded'), 'true');
+  assert.equal(document.querySelector('.crate-story__settings')!.hasAttribute('hidden'), false);
+  assert.equal(
+    document.querySelector('input[aria-label="Length in seconds"]')!.getAttribute('min'),
+    '4',
+  );
+  const length = document.querySelector<HTMLInputElement>('input[aria-label="Length in seconds"]')!;
+  assert.equal(length.value, '37');
+  for (const style of ['ribbons', 'eclipse', 'press']) {
+    const option = document.querySelector<HTMLButtonElement>('[data-style="' + style + '"]')!;
+    option.click();
+    assert.equal(option.getAttribute('aria-pressed'), 'true');
+    const countdown = document.querySelector<HTMLButtonElement>('.crate-story__switch')!;
+    assert.equal(countdown.getAttribute('aria-checked'), 'true');
+    countdown.click();
+    assert.equal(countdown.getAttribute('aria-checked'), 'false');
+  }
+  document.querySelector<HTMLButtonElement>('[data-style="ribbons"]')!.click();
+  assert.equal(
+    document.querySelector('.crate-story__switch')!.getAttribute('aria-checked'),
+    'false',
+  );
+  assert.match(document.querySelector('.crate-story__settings')!.textContent, /Silent video/);
   preview.dispose();
   assert.equal(disposed, 1);
   assert.equal(jobs.size, 0);

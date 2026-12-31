@@ -12,6 +12,7 @@ Uses:
 from __future__ import annotations
 
 import importlib.util
+import io
 import json
 import os
 import queue as queue_mod
@@ -488,6 +489,191 @@ def _detect_playhead_pan(raw_video: Path, ffmpeg: str) -> tuple[float, float] | 
 def _run_ffmpeg_encode(args: list[str], timeout: float = 90.0) -> tuple[int, str]:
     res = subprocess.run(args, capture_output=True, text=True, timeout=timeout, check=False)
     return res.returncode, (res.stderr or "")[-800:]
+
+
+# Ribbons is rendered offline. This path accepts only canvas frames and optional
+# pre-trimmed stereo samples. It never opens a capture device or a client-supplied path.
+MAX_STORY_BYTES = 384 * 1024 * 1024
+MAX_STORY_SECONDS = 120
+_STORY_FPS = 60
+_STORY_LOCK = threading.Lock()
+
+
+class _Story:
+    """One local export, identified by an opaque token, never a supplied file path."""
+
+    def __init__(self, folder: Path, info: dict, total: int):
+        self.token = os.urandom(16).hex()
+        self.folder = folder
+        self.work = tempfile.TemporaryDirectory(dir=folder, prefix=".ribbons-")
+        self.path = Path(self.work.name)
+        self.pair = _slug(info.get("from"), "a") + "-to-" + _slug(info.get("to"), "b")
+        self.style = info.get("style", "ribbons")
+        if self.style not in ("ribbons", "eclipse", "press"):
+            self.style = "ribbons"
+        if type(info.get("countdown")) is bool:
+            self.style += "-count" if info["countdown"] else "-cue"
+        self.total = total
+        self.audio = info["audio"]
+        self.received = 0
+        self.segments: list[str] = []
+        self.timer: threading.Timer | None = None
+
+    def renew(self):
+        if self.timer:
+            self.timer.cancel()
+        # Also clean up if Spotify quits or the first acknowledgement is lost.
+        self.timer = threading.Timer(300, cancel_story, (self.token, self.received))
+        self.timer.daemon = True
+        self.timer.start()
+
+    def close(self):
+        if self.timer:
+            self.timer.cancel()
+        self.work.cleanup()
+
+
+_story: _Story | None = None
+
+
+def cancel_story(session: str, received: int | None = None) -> bool:
+    global _story
+    with _STORY_LOCK:
+        if not _story or _story.token != session:
+            return False
+        if received is not None and received != _story.received:
+            return False  # An older timer fired while a batch was encoding.
+        story, _story = _story, None
+        story.close()
+        return True
+
+
+def _encode_story(cmd: list[str], out: Path):
+    code, err = _run_ffmpeg_encode([*cmd, str(out)], timeout=180)
+    if code or not out.is_file() or not out.stat().st_size:
+        raise RuntimeError(f"Could not encode the Story. {err[-240:]}")
+
+
+def _accept_frames(story: _Story, stream, sizes: list[int], pcm_size: int, ffmpeg: str):
+    from PIL import Image
+
+    def read_exact(size: int) -> bytes:
+        data = stream.read(size)
+        if len(data) != size:
+            raise ValueError("incomplete story upload")
+        return data
+
+    path = story.path
+    pcm = path / "mix.pcm"
+    mjpeg = path / "frames.mjpg"
+    if pcm_size:
+        pcm.write_bytes(read_exact(pcm_size))
+    with mjpeg.open("wb") as dest:
+        for size in sizes:
+            frame = read_exact(size)
+            try:
+                with Image.open(io.BytesIO(frame), formats=["JPEG"]) as image:
+                    if image.size != (1080, 1920) or not frame.endswith(b"\xff\xd9"):
+                        raise ValueError("expected 1080 by 1920 JPEG frames")
+            except (OSError, Image.DecompressionBombError) as exc:
+                raise ValueError("invalid story frame") from exc
+            dest.write(frame)
+
+    base = [ffmpeg, "-nostdin", "-hide_banner", "-v", "error", "-xerror"]
+    video = ["-f", "mjpeg", "-framerate", str(_STORY_FPS), "-i", str(mjpeg)]
+    encode = [
+        "-vf", "scale=in_range=pc:out_range=tv:in_color_matrix=bt601:out_color_matrix=bt709,setsar=1",
+        "-colorspace", "bt709", "-color_trc", "bt709", "-color_primaries", "bt709",
+        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-preset", "veryfast", "-threads", "4",
+        "-crf", "16", "-maxrate", "18M", "-bufsize", "36M", "-g", "120",
+    ]
+    story.received += len(sizes)
+    if story.total != len(sizes):
+        # A segment is four seconds except for the tail. Join by copying H.264 packets.
+        # Keeping audio in one stream avoids AAC encoder padding at each boundary.
+        segment = f"{len(story.segments):03d}.mp4"
+        _encode_story([*base, *video, *encode, "-an"], path / segment)
+        mjpeg.unlink()
+        story.segments.append(segment)
+        if story.received < story.total:
+            story.renew()
+            return {"session": story.token, "received": story.received}
+        manifest = path / "parts.txt"
+        manifest.write_text("".join(f"file '{name}'\n" for name in story.segments), encoding="ascii")
+        video = ["-f", "concat", "-safe", "1", "-i", str(manifest)]
+        encode = ["-c:v", "copy"]
+    cmd = [*base, *video]
+    if story.audio:
+        cmd += ["-f", "s16le", "-ar", "48000", "-ac", "2", "-i", str(pcm)]
+    cmd += ["-map", "0:v:0", *encode]
+    cmd += ["-map", "1:a:0", "-c:a", "aac", "-b:a", "192k"] if story.audio else ["-an"]
+    cmd += ["-t", f"{story.total / _STORY_FPS:.6f}", "-movflags", "+faststart"]
+    out = path / "story.mp4"
+    _encode_story(cmd, out)
+    stamp = time.strftime("%Y-%m-%d_%H-%M-%S")
+    final = story.folder / f"{stamp}_{story.pair}_{story.style}_{os.urandom(3).hex()}.mp4"
+    out.replace(final)
+    return {"file": str(final), "audio": story.audio, "frames": story.total}
+
+
+def export_ribbons(stream, length: int, download_root: Path) -> dict[str, Any]:
+    """Read one bounded header, optional s16le stereo, then sized JPEGs in timeline order."""
+    global _story
+    if not 0 < length <= MAX_STORY_BYTES:
+        raise ValueError("invalid story size")
+    header = stream.readline(min(length, 24 * 1024))
+    if not header.endswith(b"\n"):
+        raise ValueError("invalid story header")
+    info = json.loads(header)
+    if not isinstance(info, dict) or info.get("format") not in ("ribbons-1", "ribbons-2"):
+        raise ValueError("unsupported story format")
+    sizes = info.get("sizes")
+    if not isinstance(sizes, list) or not sizes:
+        raise ValueError("missing frame sizes")
+    if any(type(n) is not int or not 100 <= n <= 2 * 1024 * 1024 for n in sizes):
+        raise ValueError("invalid frame size")
+    audio = info.get("audio")
+    if type(audio) is not bool:
+        raise ValueError("invalid audio flag")
+    total, offset, session = len(sizes), 0, ""
+    if info["format"] == "ribbons-2":
+        total, offset, session = info.get("total"), info.get("offset"), info.get("session")
+        if (type(total) is not int or type(offset) is not int or not isinstance(session, str)
+                or not 0 <= offset < total or bool(session) != bool(offset)
+                or len(sizes) != min(4 * _STORY_FPS, total - offset) or (offset and audio)):
+            raise ValueError("invalid Story batch")
+    elif total > 30 * _STORY_FPS:
+        raise ValueError("use batches for long Stories")
+    if not 4 * _STORY_FPS <= total <= MAX_STORY_SECONDS * _STORY_FPS:
+        raise ValueError("expected 4 to 120 seconds of frames")
+    pcm_size = total * (48000 // _STORY_FPS) * 4 if audio else 0
+    if len(header) + pcm_size + sum(sizes) != length:
+        raise ValueError("story size does not match its header")
+    ffmpeg = matcher.find_ffmpeg()
+    if not ffmpeg or not pillow_available():
+        raise RuntimeError("Story export requires FFmpeg and Pillow.")
+    if not _STORY_LOCK.acquire(blocking=False):
+        raise RuntimeError("Another Story is already exporting.")
+    try:
+        folder = clips_dir(download_root)
+        if not session:
+            if _story:
+                raise RuntimeError("Another Story is already exporting.")
+            _story = _Story(folder, info, total)
+        elif (not _story or _story.token != session or _story.total != total
+                or _story.received != offset or _story.folder != folder):
+            raise ValueError("unexpected Story batch")
+        keep = False
+        try:
+            result = _accept_frames(_story, stream, sizes, pcm_size, ffmpeg)
+            keep = "session" in result
+            return result
+        finally:
+            if not keep:
+                story, _story = _story, None
+                story.close()
+    finally:
+        _STORY_LOCK.release()
 
 
 def _finalize_clip(

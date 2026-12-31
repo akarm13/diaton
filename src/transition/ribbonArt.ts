@@ -1,5 +1,7 @@
 import type { RibbonFrame } from './ribbonClock.ts';
 
+type ArtworkContext = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
+
 export interface RibbonTrack {
   title: string;
   artist: string;
@@ -8,12 +10,37 @@ export interface RibbonTrack {
 }
 export type RibbonPair = [RibbonTrack, RibbonTrack];
 
-/** All motion is evaluated at the supplied beat, including after seeking or a dropped frame.
- * Draw on a 1080 × 1920 design grid, with cached textures at live preview resolution. */
-export function createRibbonArt(tracks: RibbonPair) {
+/** Choose a stable break once, so the title never reflows during the reveal. */
+export function ribbonTitleLines(title: string, measure: (line: string) => number): string[] {
+  const text = title.trim();
+  if (measure(text) <= 605 * 1.15) return [text];
+  const words = text.split(/\s+/u);
+  let best = [text];
+  let width = Infinity;
+  for (let i = 1; i < words.length; i++) {
+    const left = words.slice(0, i).join(' ');
+    const right = words.slice(i).join(' ');
+    const widest = Math.max(measure(left), measure(right));
+    if (widest < width) {
+      best = [left, right];
+      width = widest;
+    }
+  }
+  return best;
+}
+
+/** Render the same design in the editor and offline, solely from a position in beats. */
+export function createRibbonArt<T extends HTMLCanvasElement | OffscreenCanvas = HTMLCanvasElement>(
+  tracks: RibbonPair,
+  output?: (width: number, height: number) => T,
+) {
   let start: number, end: number, bars: number, countdown: number;
-  const createCanvas = (width, height) =>
-    Object.assign(document.createElement('canvas'), { width, height });
+  const scale = output ? 1 : 1 / 3;
+  const meshScale = output ? 1 : 0.5;
+  const createCanvas =
+    output ??
+    ((width: number, height: number) =>
+      Object.assign(document.createElement('canvas'), { width, height }));
   const font = (px, face) =>
     (face === 'Black' ? '900 ' : face === 'Bold' ? '700 ' : face === 'Mid' ? '600 ' : '500 ') +
     px +
@@ -27,13 +54,19 @@ export function createRibbonArt(tracks: RibbonPair) {
     a === b ? Number(t >= b) : ease((t - a) / (b - a));
   const bump = (x, s) => Math.exp((-x * x) / s / s);
   const mixOf = (p, q, i) => p + (q - p) * i;
-  const cv = createCanvas(360, 640),
+  const cv = createCanvas(W * scale, H * scale),
     ctx = cv.getContext('2d')!,
     pi = Math.PI,
     cream = '#fff8ef',
     plum = '#15111f';
   const colors = ['#ff9345', '#bb8aff'];
   const norm = (x) => x - Math.floor(x);
+  ctx.font = font(95, 'Black');
+  ctx.letterSpacing = '-3.9px';
+  const titles = tracks.map((track) =>
+    ribbonTitleLines(track.title, (line) => ctx.measureText(line).width),
+  );
+  const incomingOffset = titles[1].length > 1 ? 26 : 0;
   const sat = (x) => Math.max(0, Math.min(x, 1));
   const ease = (v) => sat(v) ** 2 * (3 - 2 * sat(v));
   const tex = (w, h, draw) => {
@@ -67,7 +100,7 @@ export function createRibbonArt(tracks: RibbonPair) {
     return gradient;
   };
   function type(
-    c: CanvasRenderingContext2D,
+    c: ArtworkContext,
     x,
     y,
     label: string,
@@ -98,7 +131,7 @@ export function createRibbonArt(tracks: RibbonPair) {
     c.fillText(label, x, y, maxWidth);
     c.restore();
   }
-  function glow(c: CanvasRenderingContext2D, x, y, r, color) {
+  function glow(c: ArtworkContext, x, y, r, color) {
     const g = c.createRadialGradient(x, y, 0, x, y, r);
     g.addColorStop(0, color);
     g.addColorStop(1, color.slice(0, 7) + '00');
@@ -117,7 +150,7 @@ export function createRibbonArt(tracks: RibbonPair) {
     '#cd90f4',
     '#9fb7f4',
   ];
-  function logo(c: CanvasRenderingContext2D, x, y, phase = 0) {
+  function logo(c: ArtworkContext, x, y, phase = 0) {
     c.save();
     c.translate(x, y);
     c.rotate(phase);
@@ -132,8 +165,8 @@ export function createRibbonArt(tracks: RibbonPair) {
     type(c, x + 37, y + 15, 'Diaton', 'Black', 46, -1.9);
   }
   const grounds = [0, 1].map((i) =>
-    tex(W / 3, H / 3, (c) => {
-      c.scale(1 / 3, 1 / 3);
+    tex(W * scale, H * scale, (c) => {
+      c.scale(scale, scale);
       const bg = c.createLinearGradient(0, 0, 320, 1920);
       c.fillStyle = ramp(bg, [
         [0, '#22172e'],
@@ -154,8 +187,8 @@ export function createRibbonArt(tracks: RibbonPair) {
     }),
   );
   function pressing(i) {
-    return tex(360, 360, (c) => {
-      c.scale(1 / 3, 1 / 3);
+    return tex(W * scale, W * scale, (c) => {
+      c.scale(scale, scale);
       c.translate(540, 540);
       disk(c, 0, 0, 532, '#0f0e15');
       const reflection = c.createConicGradient(i * 1.1, 0, 0);
@@ -229,7 +262,7 @@ export function createRibbonArt(tracks: RibbonPair) {
     c.fillStyle = g;
     c.fillRect(0, 0, 160, 160);
   });
-  function spark(c: CanvasRenderingContext2D, x, y, s, alpha) {
+  function spark(c: ArtworkContext, x, y, s, alpha) {
     c.save();
     c.globalCompositeOperation = 'lighter';
     c.globalAlpha = sat(alpha);
@@ -243,7 +276,7 @@ export function createRibbonArt(tracks: RibbonPair) {
     c.lineWidth = w;
     c.stroke();
   };
-  function deck(c: CanvasRenderingContext2D, i, x, y, r, t, m, pulse) {
+  function deck(c: ArtworkContext, i, x, y, r, t, m, pulse) {
     const beatPhase = (t * tau) / 16,
       rev = 4.301;
     const turn = beatPhase * rev + i * 2.2;
@@ -318,7 +351,7 @@ export function createRibbonArt(tracks: RibbonPair) {
     c.restore();
   }
 
-  function tracker(c: CanvasRenderingContext2D, x, y, align, label, t, col, amount = 1, sz = 1) {
+  function tracker(c: ArtworkContext, x, y, align, label, t, col, amount = 1, sz = 1) {
     c.save();
     c.translate(x, y);
     c.scale(sz, sz);
@@ -360,14 +393,20 @@ export function createRibbonArt(tracks: RibbonPair) {
     const change = fade(-0.11, 0.54, t);
     return { release, close, spotlight, wide, change };
   }
-  function beforeAndAfter(c: CanvasRenderingContext2D, t, p) {
+  function beforeAndAfter(c: ArtworkContext, t, p) {
     const { wide, change, spotlight } = surface(t);
     c.save();
     c.globalAlpha = 1 - 0.65 * wide;
     logo(c, 99, 318, -0.08 + 0.1 * sin((t * tau) / 16));
     c.globalAlpha = (1 - 0.65 * wide) * (1 - 0.35 * change - 0.08 * p);
-    type(c, 74, 448, tracks[0].title, 'Black', 86, -3.9, cream);
-    type(c, 74, 517, tracks[0].artist, 'Mid', 53, -1, '#ffdbc3');
+    if (titles[0].length === 1) {
+      type(c, 74, 448, titles[0][0], 'Black', 86, -3.9, cream);
+      type(c, 74, 517, tracks[0].artist, 'Mid', 53, -1, '#ffdbc3');
+    } else {
+      type(c, 74, 404, titles[0][0], 'Black', 62, -2.5, cream);
+      type(c, 74, 469, titles[0][1], 'Black', 62, -2.5, cream);
+      type(c, 74, 530, tracks[0].artist, 'Mid', 50, -1, '#ffdbc3');
+    }
     c.restore();
     const f = fade(start, start + 0.58, t);
     const inMix = fade(start - 0.28, start, t) * (1 - change);
@@ -380,8 +419,18 @@ export function createRibbonArt(tracks: RibbonPair) {
       tracker(c, 1006, 1102 + 10 * (1 - f), 'right', t < start ? 'UP NEXT' : 'MIXING IN', t, col);
       c.restore();
       const lift = 10 * (1 - f) - 20 * fade(-0.61, -0.14, t);
-      type(c, 1006, 1204 + lift, tracks[1].title, 'Black', 95, -3.9, cream, 'right');
-      type(c, 1006, 1273 + lift, tracks[1].artist, 'Mid', 53, -1, '#f0e1ff', 'right');
+      incomingTitle(c, 1204 + lift, 0, 1);
+      type(
+        c,
+        1006,
+        1273 + lift + incomingOffset,
+        tracks[1].artist,
+        'Mid',
+        53,
+        -1,
+        '#f0e1ff',
+        'right',
+      );
     }
     c.restore();
     c.save();
@@ -403,27 +452,39 @@ export function createRibbonArt(tracks: RibbonPair) {
     }
     c.restore();
   }
-  function titleTakeover(c: CanvasRenderingContext2D, t) {
+  function incomingTitle(c: ArtworkContext, y: number, r: number, zoom: number) {
+    const lines = titles[1];
+    const two = lines.length === 2;
+    const size = two ? 62 + 33 * r : 95 + 51 * r;
+    const tracking = two ? -2.5 - 2 * r : -3.9 - 3 * r;
+    const maxWidth = 605 + 325 * r;
+    c.save();
+    c.font = font(size, 'Black');
+    c.letterSpacing = tracking + 'px';
+    for (let i = 0; i < lines.length; i++) {
+      const width = Math.min(maxWidth, c.measureText(lines[i]).width);
+      const x = 540 * r + (1006 - width * 0.5) * (1 - r);
+      c.save();
+      c.translate(x, y);
+      c.scale(zoom, zoom);
+      const offset = two ? (i - 0.5) * size * 1.05 : 0;
+      type(c, 0, offset, lines[i], 'Black', size, tracking, cream, 'center', maxWidth);
+      c.restore();
+    }
+    c.restore();
+  }
+  function titleTakeover(c: ArtworkContext, t) {
     if (t < 0) return;
     const { close } = surface(t);
     const r = 1 - close;
     const step = 1 - (1 - sat(t / 0.58)) ** 4;
-    const text = tracks[1].title;
-    const titleSize = 95 + 51 * r;
-    const tracking = -3.9 - 3 * r;
     c.save();
-    c.font = font(titleSize, 'Black');
-    c.letterSpacing = tracking + 'px';
-    const titleWidth = Math.min(605 + 325 * r, c.measureText(text).width);
-    const place = 540 * r + (1006 - titleWidth * 0.5) * (1 - r);
     const y = 1204 - 379 * r + 35 * (1 - step);
     c.globalAlpha = 0.96 + 0.04 * fade(0, 0.3, t);
-    c.translate(place, y);
     const scale = 0.88 + 0.12 * step + 0.018 * bump(t - 0.57, 0.29);
-    c.scale(scale, scale);
     c.shadowColor = '#12082888';
     c.shadowBlur = 16;
-    type(c, 0, 0, text, 'Black', titleSize, tracking, cream, 'center', 605 + 325 * r);
+    incomingTitle(c, y, r, scale);
     c.restore();
     c.save();
     c.globalAlpha = fade(0.16, 0.52, t);
@@ -439,7 +500,7 @@ export function createRibbonArt(tracks: RibbonPair) {
     type(
       c,
       540 * r + (1006 - aw * 0.5) * (1 - r),
-      y + 69 + 18 * r + padY,
+      y + 69 + 18 * r + padY + incomingOffset * (1 + 0.5 * r),
       tracks[1].artist,
       'Mid',
       sz,
@@ -469,8 +530,38 @@ export function createRibbonArt(tracks: RibbonPair) {
     );
     c.restore();
   }
-  function count(c: CanvasRenderingContext2D, t) {
-    if (!countdown) return;
+  function count(c: ArtworkContext, t) {
+    if (!countdown) {
+      // Two trails follow opposite halves of a figure eight and knot at the cue.
+      if (t < -4 || t >= 0) return;
+      const progress = (t + 4) / 4;
+      const point = (u: number, side: number) => {
+        const a = pi * u;
+        return [540 + side * 488 * cos(a * 0.5), mid + side * 124 * sin(2 * a) * sin(a)];
+      };
+      c.save();
+      c.globalCompositeOperation = 'lighter';
+      c.lineCap = 'round';
+      for (const side of [-1, 1]) {
+        const tint = side === -1 ? colors[0] : colors[1];
+        for (let n = 36; n > 0; n--) {
+          const u = progress - n / 115;
+          if (u < 0) continue;
+          const [x, y] = point(u, side),
+            [x2, y2] = point(u + 1 / 115, side);
+          c.globalAlpha = (1 - n / 37) ** 2;
+          line(c, x, y, x2, y2, tint, 15 - n / 3);
+          line(c, x, y, x2, y2, cream, 6 - n / 7);
+        }
+        const [x, y] = point(progress, side);
+        c.globalAlpha = fade(0, 0.15, progress);
+        glow(c, x, y, 130, tint + 'c0');
+        spark(c, x, y, 64 + 50 * progress, c.globalAlpha);
+        disk(c, x, y, 11 + 7 * progress, cream);
+      }
+      c.restore();
+      return;
+    }
     const visible = (0.95 + 0.05 * fade(-4, -3.95, t)) * (1 - fade(-0.18, -0.012, t));
 
     const remain = countdown;
@@ -510,7 +601,7 @@ export function createRibbonArt(tracks: RibbonPair) {
     type(c, 0, sz * 0.355, String(remain), 'Black', sz, -4, cream, 'center');
     c.restore();
   }
-  function wavefront(c: CanvasRenderingContext2D, t) {
+  function wavefront(c: ArtworkContext, t) {
     if (t < -0.4 || t > 3.1) return;
     c.save();
     c.globalCompositeOperation = 'screen';
@@ -553,7 +644,7 @@ export function createRibbonArt(tracks: RibbonPair) {
     return { t, phase, p, pulse, bar, braid, ...surface(t) };
   }
   const mid = 788;
-  function background(c: CanvasRenderingContext2D, state: ReturnType<typeof clock>) {
+  function background(c: ArtworkContext, state: ReturnType<typeof clock>) {
     const { p, t, phase, pulse, bar } = state;
     c.drawImage(grounds[0], 0, 0, W, H);
     c.globalAlpha = p;
@@ -641,8 +732,8 @@ export function createRibbonArt(tracks: RibbonPair) {
   function edge(s: ReturnType<typeof section>, z: number): [number, number] {
     return [s.x + z * s.slant, boundY(s.y + z * s.off - s.curl * z * z, s)];
   }
-  const columns = 108,
-    stride = 12,
+  const columns = 216 * meshScale,
+    stride = 6 / meshScale,
     x0 = -108;
   const streamColors = [
     ['#ef3b32', '#ff5a28', '#ff8329', '#ffb65c', '#ffe5b5'],
@@ -664,7 +755,7 @@ export function createRibbonArt(tracks: RibbonPair) {
   );
   function build(i: number, state: ReturnType<typeof clock>) {
     const cols = Array.from({ length: columns + 1 }, (_, j) => section(x0 + j * stride, i, state));
-    const N = 16;
+    const N = 32 * meshScale;
     const paths: Float32Array[] = [];
     for (let k = 0; k <= N; k++) {
       const f = k / N,
@@ -679,11 +770,11 @@ export function createRibbonArt(tracks: RibbonPair) {
     }
     return { cols, paths, N, i };
   }
-  function spline(c: CanvasRenderingContext2D, row, lo, hi, rev = false) {
+  function spline(c: ArtworkContext, row, lo, hi, rev = false) {
     if (!rev) for (let j = lo; j <= hi; j++) c.lineTo(row[j * 2], row[j * 2 + 1]);
     else for (let j = hi; j >= lo; j--) c.lineTo(row[j * 2], row[j * 2 + 1]);
   }
-  function band(c: CanvasRenderingContext2D, mesh: ReturnType<typeof build>, lo, hi) {
+  function band(c: ArtworkContext, mesh: ReturnType<typeof build>, lo, hi) {
     const { paths, N, cols, i } = mesh;
     const v = cols[Math.floor((lo + hi) / 2)];
     const strength = v.reverb * (0.14 + 0.86 * Math.sqrt(v.lead));
@@ -704,13 +795,14 @@ export function createRibbonArt(tracks: RibbonPair) {
       const a = Math.abs((j / N) * 2 - 1);
       const bright = j === 0 || j === N;
       const g = c.createLinearGradient(cols[lo].x, 0, cols[hi].x, 0);
-      for (let n = 0; n <= 12; n++) {
-        const s = cols[Math.round(lo + ((hi - lo) * n) / 12)];
+      const steps = 24 * meshScale;
+      for (let n = 0; n <= steps; n++) {
+        const s = cols[Math.round(lo + ((hi - lo) * n) / steps)];
         let gleam = bump((j / N - 0.5) * 2 - 0.8 * s.lean, 0.32);
         const level = 0.2 + 0.58 * gleam + 0.14 * (j / N) + 0.105 * cos(1.27 * j);
         const q = sat(s.v * (bright ? 0.83 : level * 0.94));
         g.addColorStop(
-          n / 12,
+          n / steps,
           palettes[i][bright ? 256 : Math.min(256, Math.round(64 * ((j / N) * 3.6 + gleam)))] +
             Math.round(q * 255)
               .toString(16)
@@ -729,7 +821,7 @@ export function createRibbonArt(tracks: RibbonPair) {
 
   // A bead of light rides each surface. The leading pair meet at the crossover.
   function bead(
-    c: CanvasRenderingContext2D,
+    c: ArtworkContext,
     mesh: ReturnType<typeof build>,
     state: ReturnType<typeof clock>,
   ) {
@@ -782,7 +874,7 @@ export function createRibbonArt(tracks: RibbonPair) {
     }
     c.restore();
   }
-  function accents(c: CanvasRenderingContext2D, state: ReturnType<typeof clock>) {
+  function accents(c: ArtworkContext, state: ReturnType<typeof clock>) {
     const { t } = state;
     const alpha = 1 - fade(-4.5, -4, t) + fade(5.67, 6.28, t);
     const by = mid + 226;
@@ -805,18 +897,18 @@ export function createRibbonArt(tracks: RibbonPair) {
     c.globalAlpha = 1;
   }
 
-  const waves = createCanvas(W / 2, 310),
+  const waves = createCanvas(W * meshScale, 620 * meshScale),
     wctx = waves.getContext('2d')!;
   const bloom = createCanvas(W / 4, 155),
     bd = bloom.getContext('2d')!;
-  function render(c: CanvasRenderingContext2D, beat) {
+  function render(c: ArtworkContext, beat) {
     const state = clock(beat);
     background(c, state);
     const [a, b] = [build(0, state), build(1, state)];
     const y0 = mid - 310;
-    wctx.clearRect(0, 0, W / 2, 310);
+    wctx.clearRect(0, 0, waves.width, waves.height);
     wctx.save();
-    wctx.scale(0.5, 0.5);
+    wctx.scale(meshScale, meshScale);
     wctx.translate(0, -y0);
     band(wctx, a, 0, columns);
     wctx.globalCompositeOperation = 'screen';
@@ -827,7 +919,7 @@ export function createRibbonArt(tracks: RibbonPair) {
     c.save();
     c.globalCompositeOperation = 'screen';
     c.globalAlpha = 0.55;
-    c.filter = 'blur(5px)';
+    c.filter = output ? 'blur(16px)' : 'blur(5px)';
     c.drawImage(bloom, 0, y0, W, 620);
     c.restore();
     c.drawImage(waves, 0, y0, W, 620);
@@ -864,9 +956,9 @@ export function createRibbonArt(tracks: RibbonPair) {
     titleTakeover(c, beat);
   }
 
-  ctx.scale(1 / 3, 1 / 3);
+  ctx.scale(scale, scale);
   return {
-    canvas: cv,
+    canvas: cv as T,
     draw(frame: RibbonFrame) {
       ({ start, end, bars, count: countdown } = frame);
       render(ctx, frame.beat);

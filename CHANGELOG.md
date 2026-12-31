@@ -1,5 +1,28 @@
 # Changelog
 
+## v2.7.0
+
+### Transition Stories
+
+Open **Ribbons** in Spotify Mix, play the transition once and select **Export Story**.
+Pick **Ribbons**, **Eclipse** or **Press**. Each style remembers its own countdown switch.
+Turn it off for a visual cue. Stop playback to compare the looks with a silent replay.
+
+Use the suggested length or enter 4–120 seconds. The local helper saves a vertical
+1080 × 1920 MP4 at 60 fps to its Clips folder. Four-second batches keep memory usage
+independent of the number of video frames.
+
+Leave the video silent or use **Add mix** to select an audio file you can share. Set **Handoff
+in file** to the incoming song's cue in seconds. Diaton aligns the animation to that point,
+independently of the live preview delay. Story export uses Diaton Helper 2.7.0 and FFmpeg
+on the same computer. It doesn't record Spotify playback.
+
+### Playback bar
+
+The current key and tempo share the first row. The next key and mix verdict sit beneath
+them and adapt to the available width. Diaton hides the queue verdict while Spotify
+previews a Mix transition from a different context.
+
 ## v2.6.0
 
 ### Ribbons in Spotify Mix

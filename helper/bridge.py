@@ -44,6 +44,7 @@ import queue as queue_mod
 import re
 import socket
 import sqlite3
+import subprocess
 import sys
 import threading
 import time
@@ -64,7 +65,7 @@ import recorder  # noqa: E402
 import rekordbox  # noqa: E402
 import tidal_auth  # noqa: E402
 
-HELPER_VERSION = "2.6.0"
+HELPER_VERSION = "2.7.0"
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1", "[::1]"}
 
 MUSIC_PY = os.environ.get("TIDDL_MUSIC_PY", os.environ.get("MUSIC_PY", "")).strip()
@@ -1227,7 +1228,11 @@ def make_handler(app: BridgeApp) -> type[BaseHTTPRequestHandler]:
                 return
 
             if parsed.path == "/record/status":
-                self.reply(200, recorder.get_recorder(app.config.download_root).status())
+                state = recorder.get_recorder(app.config.download_root).status()
+                self.reply(200, {**state,
+                    "ribbons": bool(app.config.local and matcher.find_ffmpeg() and recorder.pillow_available()),
+                    "story_max_seconds": recorder.MAX_STORY_SECONDS,
+                })
                 return
 
             match = re.fullmatch(r"/jobs/([0-9a-f]{32})", parsed.path)
@@ -1377,6 +1382,38 @@ def make_handler(app: BridgeApp) -> type[BaseHTTPRequestHandler]:
                     self.reply(502, {"error": f"rerank failed: {exc}"})
                     return
                 self.reply(200, {"scores": scores})
+                return
+
+            if parsed.path == "/record/cancel-story":
+                if not app.config.local:
+                    self.reply(404, {"error": "Story export requires the local helper."})
+                    return
+                body = self._read_json_body(max_bytes=256)
+                if body is not None:
+                    self.reply(200, {"cancelled": recorder.cancel_story(body.get("session"))})
+                return
+
+            if parsed.path == "/record/ribbons":
+                if not app.config.local:
+                    self.reply(404, {"error": "Story export requires the local helper."})
+                    return
+                if self.headers.get_content_type() != "application/octet-stream" or self.headers.get("Transfer-Encoding"):
+                    self.reply(415, {"error": "expected a Story upload"})
+                    return
+                try:
+                    length = int(self.headers.get("Content-Length") or "0")
+                    if length > recorder.MAX_STORY_BYTES:
+                        self.reply(413, {"error": "Story is too large. Choose a shorter clip."})
+                        return
+                    result = recorder.export_ribbons(self.rfile, length, app.config.download_root)
+                    self._body_read = True
+                except ValueError as exc:
+                    self.reply(400, {"error": str(exc)})
+                    return
+                except (RuntimeError, OSError, subprocess.SubprocessError) as exc:
+                    self.reply(500, {"error": f"Story export failed. {exc}"})
+                    return
+                self.reply(200, result)
                 return
 
             if parsed.path == "/record/start":

@@ -425,6 +425,17 @@ async function renderNextUp(currentInfo, seq, expectedTrackUri) {
     return;
   }
 
+  // Mix temporarily replaces the song, but Queue.nextTracks is still the original
+  // listening context. Its verdict would describe an unrelated transition.
+  try {
+    const preview = (Spicetify?.Platform as any)?.PlaylistMixingAPI?.getTransitionPreviewState?.();
+    if (preview?.status === 'playing' || preview?.status === 'loading') {
+      clearNextUp();
+      return;
+    }
+  } catch {
+    // Some clients expose the API only while a Mix editor is mounted.
+  }
   const nextUri = getNextQueueTrackUri();
   const nextId = parseTrackId(nextUri);
   if (!nextId) {
@@ -435,6 +446,7 @@ async function renderNextUp(currentInfo, seq, expectedTrackUri) {
   const nextInfo = await getTrackInfo(nextId);
   if (seq !== renderSeq) return;
   if (Spicetify?.Player?.data?.item?.uri !== expectedTrackUri) return;
+  if (getNextQueueTrackUri() !== nextUri) return;
   if (!nextUpHost || !nextUpHost.isConnected) return;
   if (!nextInfo) {
     clearNextUp();
@@ -451,7 +463,13 @@ async function renderNextUp(currentInfo, seq, expectedTrackUri) {
   const word = nextUpWord(assessment);
   const nextKey = compactKeyLabel(nextCamelot);
   const nextBpm = tempoReadings(nextInfo.tempo).bpm;
-  const labelParts = [`Next in queue: ${nextKey}`];
+  const queued = Spicetify?.Queue?.nextTracks?.find(
+    (item) => (item?.contextTrack?.uri ?? item?.uri) === nextUri,
+  );
+  const title = queued?.contextTrack?.metadata?.title || queued?.metadata?.title;
+  const labelParts = [
+    title ? 'Next in queue: ' + title + ' · ' + nextKey : 'Next in queue: ' + nextKey,
+  ];
   if (nextBpm) labelParts.push(`${nextBpm} BPM`);
   labelParts.push(word);
   if (assessment.summary) labelParts.push(assessment.summary);
@@ -472,6 +490,7 @@ async function renderNextUp(currentInfo, seq, expectedTrackUri) {
   fit.innerHTML = FIT_ICON[assessment.level] || ICON_FIT_OK;
   nextUpHost.append(
     upNext,
+    el('span', 'crate-nextup__label', 'Next'),
     keyChip(nextCamelot, { small: true }),
     fit,
     el('span', 'crate-nextup__word', word),

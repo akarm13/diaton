@@ -132,21 +132,14 @@ row is a popover that gets cut in half.
 
 ## The player bar
 
-One surface around the whole left cluster: cover art, title, artist, and Diaton's key and tempo
-inside it. The fill is a hair lighter than the bar's off-black, and there is no outline - the lifted
-fill is enough to group them, while a border on top made the cluster look like a widget dropped into
-the bar.
+Keep the cover, title, artist and Diaton readout on one quiet surface. The current key
+and tempo share the first row. Below them, the next key and a small fit icon sit beside
+a short verdict. The full queue assessment is available on hover and to screen readers.
 
-Inside, the elements are spaced on the 8/12 px rhythm and the only rule divides the key from the
-tempo, which are the two values being compared. A rule between the text and our values was dividing
-the wrong pair.
-
-Everything before this tried to be cleverer: a rule alone, two matched blocks, the values aligned
-into the title and artist rows. Each of those put a surface on one piece of the cluster and left the
-rest bare, which is why it kept reading as misaligned - the pieces were being given different
-treatments. One card, one alignment, no per-piece geometry.
-
-The key chip stays small inside the card: a badge in a row of text, not a block of its own.
+As the player narrows, hide the next-track icon, then the verdict text, then the queue row.
+At the smallest widths give Spotify's title and controls the space. Preserve the option to
+place the readout on either side of the title. During a Mix preview the queue still refers
+to the original listening context, so suppress its assessment until the preview ends.
 
 ## Where key and tempo come from
 

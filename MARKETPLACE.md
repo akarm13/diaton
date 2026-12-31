@@ -12,6 +12,12 @@ Why does **Transition Radio** rate this pair **Ideal**? Glasshouse and Tidal Loc
 
 Choose **Into this song** or **After this song** to find more matches. Search a playlist, Liked Songs or **Spotify Song Radio** when available.
 
+## Share a transition
+
+In Spotify's Mix editor, open **Ribbons** and play the transition once. Choose **Ribbons**, **Eclipse** or **Press** and try the handoff with or without a countdown.
+
+**Export Story** suggests a length, or you can choose 4–120 seconds. Save a vertical 1080p MP4 at 60 fps, silent or with a local mix file you can share. Export requires [Diaton Helper v2.7.0 and FFmpeg](https://github.com/akarm13/diaton/blob/main/docs/HELPER.md#export-a-transition-story).
+
 ## Plan a set
 
 Right-click a track and choose **Order this list as a set**. Pick a shape like **Warm-up → Peak**, then drag tracks to fine-tune the order. Save a new playlist or export to Rekordbox.

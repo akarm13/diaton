@@ -108,6 +108,18 @@ position. Paused music stays paused. If you choose a different song, that choice
 
 </details>
 
+## Transition Stories
+
+In a mixed playlist, open the transition between two songs and choose **Ribbons**.
+Play the preview to sync the animation. Use **Mark** or **− / +** to time the incoming
+title. Try **Ribbons**, **Eclipse** or **Press**. Turn off **Countdown** for light trails,
+aligning orbits or interlocking print plates. Each style remembers your choice.
+
+Choose **Export Story** for a vertical 1080p MP4. Use the suggested length or enter
+4–120 seconds. Keep it silent or use **Add mix** to sync a local audio file you can
+share. Export needs the [local helper and FFmpeg](docs/HELPER.md#export-a-transition-story).
+You can stop Spotify playback before exporting.
+
 ## Key and tempo in every row
 
 Hover over a key badge or focus it with the keyboard to see the scale and matching keys.

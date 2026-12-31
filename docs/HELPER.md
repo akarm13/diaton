@@ -22,11 +22,11 @@ You need a Tidal subscription.
 2. **Install the helper:**
 
    ```sh
-   uv tool install --python 3.13 "git+https://github.com/akarm13/diaton@v2.6.0#subdirectory=helper"
+   uv tool install --python 3.13 "git+https://github.com/akarm13/diaton@v2.7.0#subdirectory=helper"
    ```
 
    This puts `diaton-helper` on your PATH, with tiddl, mutagen, Pillow, pyrekordbox, and Windows
-   loopback audio bundled inside it. The `@v2.6.0` tag selects the matching Diaton release.
+   loopback audio bundled inside it. The `@v2.7.0` tag selects the matching Diaton release.
    The checklist in settings shows the command for your installed version.
 
 3. **Sign in and start it:**
@@ -76,7 +76,7 @@ that release.
    install command with `--reinstall`:
 
    ```sh
-   uv tool install --reinstall --python 3.13 "git+https://github.com/akarm13/diaton@v2.6.0#subdirectory=helper"
+   uv tool install --reinstall --python 3.13 "git+https://github.com/akarm13/diaton@v2.7.0#subdirectory=helper"
    ```
 
    `uv tool upgrade diaton-helper` does not do this: the helper is installed from a release tag, and
@@ -97,6 +97,34 @@ that release.
 Then choose **Check again** in settings. Your Tidal sign-in, your folder and your download history
 are kept. `diaton-helper status` tells you if the helper that is running is older than the one
 installed.
+
+## Export a transition Story
+
+Use the local helper with FFmpeg and the matching Diaton extension. Story export works
+independently of the Windows recording controls and needs no Tidal login. If the helper
+isn't already running, start it with `diaton-helper run`.
+
+1. In Spotify's Mix editor, open **Ribbons** and play the transition once. Use **Mark**
+   or **− / +** to set the title reveal. Pick **Ribbons**, **Eclipse** or **Press**.
+   Each remembers whether you want a four-beat countdown or a visual cue. Diaton
+   uses the visual cue automatically for free fades and short lead-ins.
+2. Stop the preview to compare styles without changing playback. Hover over the
+   animation and choose **▶ Cue** to replay just the visual. **Export Story** suggests
+   the overlap plus two bars on either side, or two seconds per side for free fades.
+   Enter a custom length of 4–120 seconds. Click the suggested value to return to
+   automatic timing. Your device's display delay has no effect on exported frames.
+3. For sound, choose **Add mix** or drop a shareable mono or stereo audio file up to 64 MB.
+   Enter the handoff time in that file, in seconds. The window centers the reveal when
+   possible, then shifts near the start or end to keep the full clip inside the file.
+   Without a file, the video is silent.
+4. Choose **Save MP4** and keep the panel open while rendering. **Show in folder** opens
+   the result in the helper's `Clips` folder. The filename includes the chosen style
+   and ends with `count` for a countdown or `cue` for motion, followed by a unique ID.
+
+The extension renders in four-second batches and trims the chosen audio on the device.
+The local helper combines them into a 1080 × 1920, 60 fps H.264 video with optional AAC
+audio. It removes temporary files after encoding. Story export never captures desktop
+audio or sends your mix to a remote download bridge.
 
 ## What happens on a download
 

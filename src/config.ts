@@ -45,6 +45,10 @@ export const DEFAULTS = {
   pitchWindow: 6,
   previewAtDrop: true,
   ribbonDelayMs: 0,
+  storyStyle: 'ribbons',
+  ribbonsCountdown: true,
+  eclipseCountdown: true,
+  pressCountdown: true,
 
   // Downloads
   endpoint: '',
@@ -170,6 +174,8 @@ function sanitizeConfig(raw) {
   merged.token = String(merged.token || '').trim();
   if (!VALID_CHIP_STYLES.has(merged.chipStyle)) merged.chipStyle = DEFAULTS.chipStyle;
   if (!VALID_RECORD_LAYOUTS.has(merged.recordLayout)) merged.recordLayout = DEFAULTS.recordLayout;
+  if (!['ribbons', 'eclipse', 'press'].includes(merged.storyStyle))
+    merged.storyStyle = DEFAULTS.storyStyle;
   if (!VALID_DOWNLOAD_FORMATS.has(merged.downloadFormat)) {
     merged.downloadFormat = DEFAULTS.downloadFormat;
   }

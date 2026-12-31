@@ -1,6 +1,6 @@
 {
   "name": "diaton",
-  "version": "2.6.0",
+  "version": "2.7.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -14,7 +14,8 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "icon": "node showcase/icon.mjs && prettier --write src/ui/icon.ts",
-    "assets": "node showcase/capture.mjs"
+    "assets": "node showcase/capture.mjs",
+    "studies": "node showcase/identity/build.mjs"
   },
   "license": "MIT",
   "dependencies": {

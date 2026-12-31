@@ -1,6 +1,8 @@
 import { CONFIG, saveConfig } from '../config.ts';
 import { el } from '../utils/dom.ts';
-import { createRibbonArt, type RibbonPair, type RibbonTrack } from './ribbonArt.ts';
+import type { RibbonPair, RibbonTrack } from './ribbonArt.ts';
+import { createStoryArt, STORY_STYLES, type StoryStyle } from './storyArt.ts';
+import { storyControls } from './storyControls.ts';
 import {
   createPreviewClock,
   handoffMs,
@@ -104,7 +106,7 @@ function control(label: string, description: string, action: () => void) {
   return button;
 }
 
-/** An opt-in preview. The only preference saved across editors is the device's visual delay. */
+/** Remember the selected artwork, its countdown preference, and the device's display delay. */
 export function mountRibbons(
   panel: HTMLElement,
   save: HTMLButtonElement,
@@ -113,13 +115,18 @@ export function mountRibbons(
 ) {
   const button = el('button', 'crate-rec__btn crate-ribbons__toggle', 'Ribbons');
   button.type = 'button';
-  button.title = 'Preview this transition with animated ribbons';
+  button.title = 'Preview and export a transition Story';
   button.setAttribute('aria-expanded', 'false');
   save.parentElement?.insertBefore(button, save);
   let stop: (() => void) | undefined;
+  let rehearsal = 0;
+  let story: ReturnType<typeof storyControls> | undefined;
   let card: HTMLElement | undefined;
   function close() {
     if (!card) return;
+    cancelAnimationFrame(rehearsal);
+    story?.dispose();
+    story = undefined;
     const returnFocus = card.contains(document.activeElement);
     card.remove();
     card = undefined;
@@ -139,7 +146,7 @@ export function mountRibbons(
     });
     box.addEventListener('click', (event) => event.stopPropagation());
     const heading = el('div', 'crate-ribbons__heading');
-    const title = el('strong', null, 'Ribbons');
+    const title = el('strong', null, 'Transition Story');
     const move = control('⇄', 'Move preview to the other side', () =>
       box.classList.toggle('crate-ribbons--right'),
     );
@@ -177,10 +184,78 @@ export function mountRibbons(
     let position = 0;
     let cueMs = 0;
     let active = false;
-    let art: ReturnType<typeof createRibbonArt> | undefined;
+    let art: ReturnType<typeof createStoryArt<HTMLCanvasElement>> | undefined;
+    let style = CONFIG.storyStyle as StoryStyle;
+    const styles = el('div', 'crate-story__styles');
+    styles.setAttribute('role', 'group');
+    styles.setAttribute('aria-label', 'Story style');
+    const counter = el('button', 'crate-story__switch');
+    counter.type = 'button';
+    counter.setAttribute('role', 'switch');
+    counter.setAttribute('aria-label', 'Beat countdown');
+    const cueHint = el('span', 'crate-story__hint');
+    const cueStyle = el('div', 'crate-ribbons__row');
+    cueStyle.append(cueHint, counter);
+    cueStyle.classList.add('crate-story__cue');
+    const countdown = () => CONFIG[`${style}Countdown` as const];
+    function syncLook() {
+      for (const option of styles.querySelectorAll('button'))
+        option.setAttribute('aria-pressed', String(option.dataset.style === style));
+      const noGrid = grid && (!grid.beatMs || cueMs < grid.beatMs * 4);
+      counter.disabled = Boolean(noGrid);
+      counter.setAttribute('aria-checked', String(!noGrid && countdown()));
+      counter.textContent = 'Countdown';
+      cueHint.textContent = noGrid || !countdown() ? STORY_STYLES[style].cue : 'Last 4 beats';
+      counter.title = noGrid
+        ? 'A four-beat lead-in is needed for a countdown'
+        : 'Switch between numbers and a visual cue';
+    }
+    for (const name of Object.keys(STORY_STYLES) as StoryStyle[]) {
+      const option = el('button', null, STORY_STYLES[name].label);
+      option.type = 'button';
+      option.dataset.style = name;
+      option.onclick = () => {
+        if (style === name) return;
+        CONFIG.storyStyle = style = name;
+        saveConfig();
+        syncLook();
+        refreshTracks();
+        controls.changed();
+        rehearse();
+      };
+      styles.append(option);
+    }
+    counter.onclick = () => {
+      CONFIG[`${style}Countdown` as const] = !countdown();
+      saveConfig();
+      syncLook();
+      controls.changed();
+      rehearse();
+    };
+    syncLook();
     let pairLabel = '';
+    let pair: RibbonPair | undefined;
     let lastCount = -1;
     const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+    // Compare the look at the cue without restarting Spotify or moving its playhead.
+    const replay = control('▶ Cue', 'Replay the visual cue without audio', rehearse);
+    replay.classList.add('crate-story__replay');
+    replay.hidden = true;
+    function rehearse() {
+      cancelAnimationFrame(rehearsal);
+      if (active || !grid || reduce?.matches) return paint(true);
+      const unit = grid.beatMs || Math.min(500, grid.durationMs / 8);
+      const start = performance.now();
+      function draw(now: number) {
+        if (!grid || active || !box.isConnected || document.hidden) return;
+        const elapsed = now - start;
+        const frame = ribbonFrame(grid, cueMs + elapsed - 4 * unit, cueMs);
+        if (!countdown()) frame.count = 0;
+        art?.draw(frame);
+        if (elapsed < 6 * unit) rehearsal = requestAnimationFrame(draw);
+      }
+      rehearsal = requestAnimationFrame(draw);
+    }
     function refreshTracks() {
       const [first, second] = rows();
       const tracks: RibbonPair = [first, second].map((row, i) => ({
@@ -189,21 +264,23 @@ export function mountRibbons(
         key: row?.key || '',
         bpm: row?.bpm || '',
       })) as RibbonPair;
-      const label = JSON.stringify(tracks);
+      const label = style + JSON.stringify(tracks);
       if (art && pairLabel === label) return;
       pairLabel = label;
-      art = createRibbonArt(tracks);
+      pair = tracks;
+      art = createStoryArt(tracks, style);
       art.canvas.setAttribute('role', 'img');
       art.canvas.setAttribute(
         'aria-label',
         tracks.map((t) => [t.title, t.artist].filter(Boolean).join(' by ')).join(' into '),
       );
-      stage.replaceChildren(art.canvas);
+      stage.replaceChildren(art.canvas, replay);
       art.draw({ beat: -6, bars: 0, start: -8, end: 8, count: 0 });
     }
     function paint(force = false) {
       if (!grid || !art) return;
       const frame = ribbonFrame(grid, position - Number(delay.value), cueMs);
+      if (!countdown()) frame.count = 0;
       if (reduce?.matches) {
         // Keep the count and title change, without the continuous motion or flash.
         const step = frame.beat >= 0 ? -2 : frame.count;
@@ -215,7 +292,10 @@ export function mountRibbons(
     }
     function setCue(requested: number) {
       if (!grid) return;
+      cancelAnimationFrame(rehearsal);
+      controls.changed();
       cueMs = handoffMs(grid, requested);
+      syncLook();
       cue.textContent = 'Cue ' + (cueMs / 1000).toFixed(2) + 's';
       earlier.disabled = handoffMs(grid, cueMs - (grid.beatMs || 100)) === cueMs;
       later.disabled = handoffMs(grid, cueMs + (grid.beatMs || 100)) === cueMs;
@@ -235,7 +315,17 @@ export function mountRibbons(
     cueRow.append(cue, earlier, later, mark, reset);
     tools.append(cueRow, timing);
     refreshTracks();
-    box.append(heading, stage, status, tools);
+    const controls = storyControls(
+      () => (grid && pair ? { grid, tracks: pair, cueMs, style, countdown: countdown() } : null),
+      (busy) => {
+        styles.inert = busy;
+        cueStyle.inert = busy;
+        tools.inert = busy;
+        replay.disabled = busy;
+      },
+    );
+    story = controls;
+    box.append(heading, styles, stage, cueStyle, status, tools, controls.wrap);
     document.body.append(box);
     button.setAttribute('aria-expanded', 'true');
     dismiss.focus({ preventScroll: true });
@@ -249,6 +339,9 @@ export function mountRibbons(
           const next = ribbonGrid(overlap);
           if (!next) {
             grid = null;
+            replay.hidden = true;
+            syncLook();
+            controls.ready(false);
             cue.textContent = 'Handoff';
             for (const b of [earlier, later, mark, reset]) b.disabled = true;
             status.textContent = 'Timing unavailable';
@@ -259,10 +352,11 @@ export function mountRibbons(
             lastCount = -1;
             refreshTracks();
             setCue(grid.durationMs / 2);
+            controls.ready(true);
           }
           status.textContent = grid.bars
             ? grid.bars + ' bars · Beatmatched'
-            : 'Free fade · No countdown';
+            : 'Free fade · Visual cue';
         }
         if (!grid) return;
         const disabled = !active || ms < 0 || ms > grid.durationMs;
@@ -271,6 +365,8 @@ export function mountRibbons(
       },
       (state) => {
         active = state === 'playing';
+        replay.hidden = active || !grid || Boolean(reduce?.matches);
+        if (active) cancelAnimationFrame(rehearsal);
         if (active) return;
         mark.disabled = true;
         overlap = undefined;
@@ -281,7 +377,9 @@ export function mountRibbons(
               ? 'Loading mix…'
               : state === 'paused'
                 ? 'Paused'
-                : 'Play the transition to sync';
+                : grid
+                  ? (grid.bars ? grid.bars + ' bars' : 'Free fade') + ' · Ready to export'
+                  : 'Play the transition to sync';
       },
     );
   }

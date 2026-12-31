@@ -862,6 +862,35 @@ export async function stopTransitionRecord(payload: any = {}, { signal }: any = 
   }
 }
 
+/** A selected mix file must never go to a configured remote bridge or follow a redirect. */
+export async function ribbonRequest(
+  action: 'status' | 'ribbons' | 'reveal' | 'cancel-story',
+  signal?: AbortSignal,
+  body?: Blob | string,
+) {
+  const base = isLocalHelper() ? helperEndpoint() : LOCAL_HELPER_URL;
+  const request = buildRequestSignal(signal, action === 'ribbons' ? 210_000 : HEALTH_TIMEOUT_MS);
+  try {
+    const response = await fetch(`${base}/record/${action}`, {
+      method: body ? 'POST' : 'GET',
+      body,
+      headers: typeof body === 'string' ? { 'Content-Type': 'application/json' } : undefined,
+      credentials: 'omit',
+      redirect: 'error',
+      signal: request.signal,
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(result.error || hostReplied(response.status));
+    return result;
+  } catch (error) {
+    if (error instanceof TypeError)
+      throw new Error('Start Diaton Helper on this computer and try again.');
+    throw error;
+  } finally {
+    request.cleanup();
+  }
+}
+
 /** Reveal a recorded transition clip in Explorer/Finder. */
 export async function revealRecording(file = '', { signal }: any = {}) {
   const { signal: reqSignal, cleanup } = buildRequestSignal(signal, REQUEST_TIMEOUT_MS);

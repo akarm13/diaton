@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="currentColor" role="img" aria-label="Cutover">
+  <style>svg {color:#111} @media (prefers-color-scheme:dark){svg{color:#f7f7f7}}</style>
+  <path d="M0 9 7 2h24l-6 7H0Zm0 10 7-7h12l-6 7H0Zm17 0 7-7h8l-7 7h-8ZM1 29l6-7h25l-7 7Z"/>
+</svg>

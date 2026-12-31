@@ -221,18 +221,23 @@
   white-space: nowrap;
 }
 
-/* Key, tempo, and Next Up fit in one balanced inline readout with breathing room before the
-     Save/Like button. Clipped strictly inside its own flex box so text never bleeds over (+). */
+/* Match the two lines of the native track info. Keep the current key interactive,
+   give the title the slack and reserve space for the native Save button. */
 .crate-np {
-  display: inline-flex;
+  display: inline-grid;
+  grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
-  gap: var(--crate-s2);
+  column-gap: var(--crate-s2);
+  row-gap: var(--crate-s1);
   flex: 0 1 auto;
   min-width: 0;
+  max-width: min(48%, 240px);
   overflow: hidden;
-  margin-inline-start: var(--crate-s2);
-  margin-inline-end: var(--crate-s2);
+  margin-inline: var(--crate-s3);
   font-family: var(--crate-font);
+}
+.crate-np:has(.crate-np__key:empty):has(.crate-np__meta:empty):has(.crate-nextup:empty) {
+  display: none;
 }
 .crate-np--left {
   margin-inline-start: var(--crate-s2);
@@ -245,29 +250,21 @@
   display: flex;
   align-items: center;
 }
-/* Both dividers are one fixed-height line, centred. As borders they took the height of their own
-     group, so the one beside plain text came out shorter than the one beside Next Up's badge. */
-.crate-np__meta::before,
-.crate-nextup::before {
-  content: '';
-  position: absolute;
-  inset-inline-start: 0;
-  top: 50%;
-  width: 1px;
-  height: var(--crate-fs-label);
-  transform: translateY(-50%);
-  background: var(--crate-border-strong);
+.crate-np__key:empty {
+  display: none;
+}
+.crate-np__key:empty + .crate-np__meta {
+  grid-column: 1/-1;
 }
 .crate-np__meta {
   position: relative;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  padding-inline-start: var(--crate-s2);
   font-size: var(--crate-fs-sub);
-  font-weight: var(--crate-fw-regular);
-  line-height: 1;
-  color: var(--crate-muted);
+  font-weight: var(--crate-fw-bold);
+  line-height: 1.25;
+  color: var(--crate-text);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -276,22 +273,31 @@
   display: none;
 }
 
-/* Next Up: divider, up-next icon, the next key as a small badge, a fit icon, muted words. */
+/* Keep the next key and its verdict subordinate to the song playing now. */
 .crate-nextup {
+  grid-column: 1 / -1;
   position: relative;
   display: inline-flex;
   align-items: center;
   gap: var(--crate-s1);
   min-width: 0;
   overflow: hidden;
-  padding-inline-start: var(--crate-s2);
   font-family: var(--crate-font);
-  font-size: var(--crate-fs-sub);
+  font-size: var(--crate-fs-small);
   font-weight: var(--crate-fw-medium);
   font-variant-numeric: tabular-nums;
   line-height: 1;
   color: var(--crate-text);
   white-space: nowrap;
+}
+.crate-nextup__label {
+  color: var(--crate-muted);
+}
+.crate-nextup .crate-chip {
+  flex: none;
+}
+.crate-nextup__icon--fit {
+  margin-inline-start: 2px;
 }
 .crate-nextup:empty {
   display: none;
@@ -319,17 +325,44 @@
   text-overflow: ellipsis;
 }
 @container now-playing-bar-left-container (max-width: 540px) {
-  .crate-nextup__word {
+  .crate-np {
+    margin-inline: var(--crate-s2);
+  }
+  .crate-nextup__icon--next {
     display: none;
   }
 }
 @container now-playing-bar-left-container (max-width: 440px) {
-  .crate-np__meta {
+  .crate-np-info {
+    min-width: 68px;
+  }
+  .crate-nextup__word {
     display: none;
+  }
+  .crate-np {
+    column-gap: var(--crate-s1);
   }
 }
 @container now-playing-bar-left-container (max-width: 340px) {
+  .crate-np {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    margin-inline: var(--crate-s1);
+  }
   .crate-nextup {
+    display: none;
+  }
+  .crate-np__meta {
+    max-width: 100%;
+    font-size: var(--crate-fs-small);
+  }
+  .crate-np-info {
+    min-width: 42px;
+  }
+}
+@container now-playing-bar-left-container (max-width: 245px) {
+  .crate-np {
     display: none;
   }
 }
@@ -2987,7 +3020,7 @@ generic-modal .crate-settings-body {
   top: 50%;
   left: 16px;
   transform: translateY(-50%);
-  width: clamp(240px, calc(56.25vh - 120px), 316px);
+  width: min(100vw - 32px, clamp(278px, calc(56.25vh - 130px), 320px));
   padding: 10px;
   max-height: calc(100vh - 32px);
   overflow: auto;
@@ -3005,9 +3038,26 @@ generic-modal .crate-settings-body {
   left: auto;
   right: 16px;
 }
+.crate-ribbons__stage {
+  position: relative;
+}
+.crate-story__replay {
+  position: absolute;
+  bottom: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  opacity: 0;
+  background: var(--crate-surface);
+  box-shadow: var(--crate-shadow-2);
+}
+.crate-ribbons__stage:hover .crate-story__replay,
+.crate-story__replay:focus-visible {
+  opacity: 1;
+}
 .crate-ribbons__stage canvas {
   display: block;
-  width: 100%;
+  width: min(100%, max(104px, calc((100vh - 326px) * 0.5625)));
+  margin-inline: auto;
   border-radius: var(--crate-r-md);
 }
 .crate-ribbons__heading,
@@ -3073,6 +3123,138 @@ generic-modal .crate-settings-body {
 .crate-ribbons__row output {
   min-width: 57px;
   text-align: right;
+}
+.crate-story {
+  margin-top: 6px;
+  font-size: var(--crate-fs-sub);
+}
+.crate-story [hidden] {
+  display: none !important;
+}
+.crate-story__settings {
+  display: grid;
+  gap: 8px;
+  border-top: 1px solid var(--crate-border);
+  padding-top: 10px;
+}
+.crate-story__styles {
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  margin-bottom: 10px;
+  background: var(--crate-surface-segmented);
+  border-radius: var(--crate-r-pill);
+}
+.crate-story__styles button,
+.crate-story__switch {
+  font: inherit;
+  color: var(--crate-muted);
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  font-weight: var(--crate-fw-bold);
+  border-radius: var(--crate-r-pill);
+  padding: 5px 7px;
+  min-height: 30px;
+}
+.crate-story__styles button {
+  flex: 1;
+}
+.crate-story__styles button:hover {
+  color: var(--crate-text);
+}
+.crate-story__styles button[aria-pressed='true'] {
+  background: var(--crate-text);
+  color: var(--crate-surface);
+}
+.crate-story__cue {
+  margin-top: 5px;
+  padding-inline-start: 3px;
+  font-size: var(--crate-fs-small);
+}
+.crate-story__hint {
+  color: var(--crate-muted);
+}
+.crate-story__switch {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--crate-text);
+  padding-inline-end: 1px;
+}
+.crate-story__switch::after {
+  content: '';
+  display: block;
+  width: 30px;
+  height: 17px;
+  border-radius: 20px;
+  background: radial-gradient(circle at 9px center, var(--crate-surface) 5px, transparent 6px)
+    var(--crate-muted);
+}
+.crate-story__switch[aria-checked='true']::after {
+  background: radial-gradient(
+      circle at 21px center,
+      var(--crate-ink-on-accent) 5px,
+      transparent 6px
+    )
+    var(--crate-accent);
+}
+.crate-story__switch:disabled,
+.crate-ribbons [inert] {
+  opacity: 0.6;
+  cursor: default;
+}
+.crate-story .crate-story__auto[aria-pressed='true'] {
+  color: var(--crate-accent);
+  background: var(--crate-surface-field);
+}
+.crate-ribbons:has(.crate-story__settings:not([hidden])) .crate-ribbons__stage canvas {
+  width: min(100%, max(97px, calc((100vh - 440px) * 0.5625)));
+}
+.crate-ribbons:has(.crate-story__settings:not([hidden]))
+  :is(.crate-ribbons__tools, .crate-ribbons__status) {
+  display: none;
+}
+.crate-story .crate-ribbons__action {
+  height: 30px;
+  padding: 0 12px;
+  white-space: nowrap;
+}
+.crate-story .crate-story__primary {
+  height: 36px;
+  width: 100%;
+  background: var(--crate-accent);
+  color: var(--crate-ink-on-accent);
+}
+.crate-story .crate-story__primary:not(:disabled):hover {
+  background: var(--crate-accent);
+  filter: brightness(1.08);
+}
+.crate-story .crate-ribbons__row input[type='number'] {
+  flex: 0 0 82px;
+  box-sizing: border-box;
+  border-radius: var(--crate-r-sm);
+  border: 1px solid var(--crate-border);
+  background: var(--crate-surface-field);
+  padding: 5px;
+  font: inherit;
+  color: var(--crate-text);
+  text-align: right;
+  cursor: text;
+}
+.crate-story .crate-ribbons__row span:last-child {
+  margin-right: 0;
+  color: var(--crate-muted);
+}
+.crate-story__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.crate-story__note {
+  color: var(--crate-muted);
+  font-size: var(--crate-fs-small);
+  overflow-wrap: anywhere;
 }
 
 /* Edit transition recorder controls (uses theme tokens only). */
