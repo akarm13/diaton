@@ -1,5 +1,17 @@
 # Changelog
 
+## v2.5.0
+
+### Hear mix with Spotify Mix
+
+Right-click a song, choose **Find transitions**, then click **Hear mix** to preview a transition with Spotify’s native Mix engine. You can also preview adjacent songs in Set Builder and Set Planner.
+
+- Diaton prefers a beatmatched crossfade. **Crossfade only** means Spotify can blend the songs but can’t match their beats.
+- When the preview ends, you cancel it, or you close the drawer, Diaton returns to your previous listening position. Paused music stays paused. If you choose another song, that choice takes priority.
+- If your Spotify client or the song pair doesn’t support a Mix preview, Diaton tells you and leaves playback alone.
+
+Hear mix works without the optional helper. This release also refreshes both Marketplace mirrors automatically.
+
 ## v2.4.0
 
 ### Transition Radio

@@ -1,7 +1,7 @@
 [
   {
     "name": "Diaton",
-    "description": "See key and BPM on every track. Right-click a song to find compatible transitions with Transition Radio. Build DJ sets, reorder playlists with undo, and export to Rekordbox.",
+    "description": "See key and BPM on every track. Find compatible songs with Transition Radio and preview beatmatched crossfades with Spotify Mix. Build DJ sets, reorder playlists with undo, and export to Rekordbox.",
     "preview": "img/preview.png",
     "main": "https://raw.githubusercontent.com/akarm13/diaton/dist/diaton.js",
     "readme": "README.md",
