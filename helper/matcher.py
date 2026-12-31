@@ -1433,6 +1433,10 @@ def parse_stream_manifest(playback_info: dict[str, Any]) -> tuple[list[str], str
     return (urls, codecs, ext)
 
 
+# Windows text-mode descriptors expand LF to CRLF, invalidating byte offsets.
+_BINARY_OUTPUT_FLAGS = os.O_CREAT | os.O_RDWR | os.O_TRUNC | getattr(os, "O_BINARY", 0)
+
+
 def _pwrite_all(fd: int, data: bytes, offset: int, lock: threading.Lock) -> None:
     """Write `data` at exact file `offset` without moving shared state across workers."""
     pwrite = getattr(os, "pwrite", None)
@@ -1504,7 +1508,7 @@ async def _download_urls_aiohttp(
         sock_read=max(30, min(90, timeout)),
     )
 
-    fd = os.open(str(dest_path), os.O_CREAT | os.O_RDWR | os.O_TRUNC, 0o644)
+    fd = os.open(str(dest_path), _BINARY_OUTPUT_FLAGS, 0o644)
     try:
         async with aiohttp.ClientSession(
             connector=connector, timeout=client_timeout, trust_env=True
@@ -1729,7 +1733,7 @@ def _download_urls_stdlib(
             except Exception:
                 pass
 
-    fd = os.open(str(dest_path), os.O_CREAT | os.O_RDWR | os.O_TRUNC, 0o644)
+    fd = os.open(str(dest_path), _BINARY_OUTPUT_FLAGS, 0o644)
     try:
         with concurrent.futures.ThreadPoolExecutor(
             max_workers=max(2, connections + 1)

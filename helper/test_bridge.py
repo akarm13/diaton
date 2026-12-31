@@ -1323,19 +1323,27 @@ class TestMatcherTaggingAndSubprocess(unittest.TestCase):
             self.assertEqual(int(frame.encoding), 1, frame.FrameID)
 
     def test_subprocess_timeout_kills_process_group(self) -> None:
-        pid_file = self.root / "grandchild.pid"
-        script = (
-            f"sleep 30 & echo $! > {pid_file}; wait"
+        # The grandchild holds a local listening socket until termination. This tests
+        # both Windows process-tree cleanup and POSIX groups without signaling a PID.
+        import socket
+
+        port_file = self.root / "grandchild.port"
+        child = (
+            "import socket, sys, time, pathlib; "
+            "s = socket.socket(); s.bind(('127.0.0.1', 0)); s.listen(); "
+            "pathlib.Path(sys.argv[1]).write_text(str(s.getsockname()[1])); "
+            "time.sleep(15)"
+        )
+        parent = (
+            "import subprocess, sys; "
+            "subprocess.run([sys.executable, '-c', sys.argv[1], sys.argv[2]])"
         )
         with self.assertRaises(subprocess.TimeoutExpired):
-            matcher.run_subprocess(["/bin/sh", "-c", script], timeout=1)
-
-        # Wait briefly and confirm the grandchild sleep process was killed too.
-        time.sleep(0.1)
-        if pid_file.exists():
-            grandchild_pid = int(pid_file.read_text().strip())
-            with self.assertRaises(ProcessLookupError):
-                os.kill(grandchild_pid, 0)
+            matcher.run_subprocess([sys.executable, "-c", parent, child, str(port_file)], timeout=2)
+        port = int(port_file.read_text())
+        with socket.socket() as probe:
+            probe.settimeout(1)
+            self.assertNotEqual(probe.connect_ex(("127.0.0.1", port)), 0)
 
     def test_portability_and_scrubbed_personal_hostnames(self) -> None:
         bridge_src = (BRIDGE_DIR / "bridge.py").read_text(encoding="utf-8")
@@ -1958,7 +1966,12 @@ class TestParallelDirectDownloader(unittest.TestCase):
                         "album": {"title": "Warehouse EP", "releaseDate": "2026-04-01"},
                     }
 
-            with mock.patch.object(matcher, "_write_catalog_metadata"):
+            # This test uses synthetic bytes on loopback. Never invoke an installed
+            # CLI with a fixture ID if the direct implementation raises.
+            with (
+                mock.patch.object(matcher, "_write_catalog_metadata"),
+                mock.patch.object(matcher, "find_tiddl", return_value=None),
+            ):
                 out_flac, existed = matcher.download_with_tiddl(
                     555,
                     download_root=self.root,

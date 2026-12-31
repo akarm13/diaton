@@ -66,11 +66,12 @@ EXTRA_PATHS = ("/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin")
 
 
 def service_path(current: str | None = None) -> str:
-    parts = [p for p in (current if current is not None else os.environ.get("PATH", "")).split(os.pathsep) if p]
+    # Both targets (launchd and systemd) consume a POSIX path, even when rendered on Windows.
+    parts = [p for p in (current if current is not None else os.environ.get("PATH", "")).split(":") if p]
     for extra in EXTRA_PATHS:
         if extra not in parts:
             parts.append(extra)
-    return os.pathsep.join(dict.fromkeys(parts))
+    return ":".join(dict.fromkeys(parts))
 
 
 def launchd_plist(command: list[str], log_path: Path, path_env: str | None = None) -> str:
