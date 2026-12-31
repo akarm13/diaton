@@ -44,6 +44,7 @@ export const DEFAULTS = {
   keyConfidence: true,
   pitchWindow: 6,
   previewAtDrop: true,
+  ribbonDelayMs: 0,
 
   // Downloads
   endpoint: '',
@@ -160,6 +161,9 @@ function sanitizeConfig(raw) {
   }
 
   merged.columnWidth = clampColumnWidth(merged.columnWidth);
+  merged.ribbonDelayMs = Number.isFinite(merged.ribbonDelayMs)
+    ? Math.min(400, Math.max(-200, Math.round(merged.ribbonDelayMs / 10) * 10))
+    : DEFAULTS.ribbonDelayMs;
   merged.endpoint = String(merged.endpoint || '')
     .trim()
     .replace(/\/+$/, '');

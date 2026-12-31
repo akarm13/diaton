@@ -22,11 +22,11 @@ You need a Tidal subscription.
 2. **Install the helper:**
 
    ```sh
-   uv tool install --python 3.13 "git+https://github.com/akarm13/diaton@v2.5.0#subdirectory=helper"
+   uv tool install --python 3.13 "git+https://github.com/akarm13/diaton@v2.6.0#subdirectory=helper"
    ```
 
    This puts `diaton-helper` on your PATH, with tiddl, mutagen, Pillow, pyrekordbox, and Windows
-   loopback audio bundled inside it. The `@v2.5.0` tag selects the matching Diaton release.
+   loopback audio bundled inside it. The `@v2.6.0` tag selects the matching Diaton release.
    The checklist in settings shows the command for your installed version.
 
 3. **Sign in and start it:**
@@ -76,7 +76,7 @@ that release.
    install command with `--reinstall`:
 
    ```sh
-   uv tool install --reinstall --python 3.13 "git+https://github.com/akarm13/diaton@v2.5.0#subdirectory=helper"
+   uv tool install --reinstall --python 3.13 "git+https://github.com/akarm13/diaton@v2.6.0#subdirectory=helper"
    ```
 
    `uv tool upgrade diaton-helper` does not do this: the helper is installed from a release tag, and

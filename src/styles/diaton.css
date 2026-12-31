@@ -2955,6 +2955,126 @@ generic-modal .crate-settings-body {
   gap: var(--crate-s2);
 }
 
+/* Live Mix preview. Only the artwork uses a fixed palette. */
+.crate-ribbons__toggle::before {
+  content: '';
+  width: 14px;
+  height: 13px;
+  background: linear-gradient(115deg, #ffad63 12%, #bb8aff 78%);
+  clip-path: polygon(
+    0 25%,
+    18% 25%,
+    32% 70%,
+    49% 0,
+    64% 0,
+    79% 56%,
+    88% 26%,
+    100% 26%,
+    86% 88%,
+    72% 88%,
+    56% 33%,
+    40% 100%,
+    24% 100%
+  );
+}
+.crate-rec__btn.crate-ribbons__toggle[aria-expanded='true'] {
+  border-color: var(--crate-accent);
+  color: var(--crate-accent);
+}
+.crate-ribbons {
+  position: fixed;
+  z-index: var(--crate-z-popover);
+  top: 50%;
+  left: 16px;
+  transform: translateY(-50%);
+  width: clamp(240px, calc(56.25vh - 120px), 316px);
+  padding: 10px;
+  max-height: calc(100vh - 32px);
+  overflow: auto;
+  box-sizing: border-box;
+  border-radius: var(--crate-r-lg);
+  background: var(--crate-surface);
+  color: var(--crate-text);
+  border: 1px solid var(--crate-border);
+  box-shadow: var(--crate-shadow-2);
+  font: var(--crate-fw-medium) var(--crate-fs-sub)/1.4 var(--crate-font);
+  font-variant-numeric: tabular-nums;
+  -webkit-app-region: no-drag;
+}
+.crate-ribbons--right {
+  left: auto;
+  right: 16px;
+}
+.crate-ribbons__stage canvas {
+  display: block;
+  width: 100%;
+  border-radius: var(--crate-r-md);
+}
+.crate-ribbons__heading,
+.crate-ribbons__row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.crate-ribbons__heading {
+  padding: 0 0 8px 4px;
+  font-size: var(--crate-fs-body);
+}
+.crate-ribbons__heading strong,
+.crate-ribbons__row span {
+  margin-right: auto;
+}
+.crate-ribbons__action {
+  color: var(--crate-text);
+  border: none;
+  border-radius: var(--crate-r-pill);
+  background: var(--crate-surface-field);
+  min-width: 28px;
+  height: 28px;
+  padding: 0 8px;
+  font: inherit;
+  font-weight: var(--crate-fw-bold);
+  cursor: pointer;
+}
+.crate-ribbons__action:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.crate-ribbons__action:not(:disabled):hover {
+  background: var(--crate-hover-strong);
+}
+.crate-ribbons :focus-visible {
+  outline: 2px solid var(--crate-text);
+  outline-offset: 2px;
+}
+.crate-ribbons__heading .crate-ribbons__action {
+  background: transparent;
+  font-size: var(--crate-fs-title);
+}
+.crate-ribbons__status {
+  display: block;
+  font-size: var(--crate-fs-small);
+  color: var(--crate-muted);
+  text-align: center;
+  padding: 8px 0;
+}
+.crate-ribbons__tools {
+  display: grid;
+  gap: 8px;
+  padding: 0 2px 4px;
+  font-size: var(--crate-fs-small);
+}
+.crate-ribbons__row input {
+  flex: 1;
+  min-width: 0;
+  accent-color: var(--crate-accent);
+  cursor: pointer;
+}
+.crate-ribbons__row output {
+  min-width: 57px;
+  text-align: right;
+}
+
 /* Edit transition recorder controls (uses theme tokens only). */
 .crate-rec {
   display: inline-flex;

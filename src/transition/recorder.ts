@@ -6,6 +6,7 @@ import {
   stopTransitionRecord,
 } from '../spotify/bridge.ts';
 import { el } from '../utils/dom.ts';
+import { mountRibbons } from './ribbons.ts';
 
 /**
  * Injects a one-click `● Record` control + `9:16` / `Wide` layout toggle into Spotify's
@@ -64,17 +65,17 @@ function findEditTransitionHeader(root: ParentNode = document): {
 } | null {
   if (!root || typeof (root as any).querySelectorAll !== 'function') return null;
   const buttons = Array.from(root.querySelectorAll('button')) as HTMLButtonElement[];
-  const saveBtn = buttons.find((btn) => btn.textContent?.trim() === 'Save');
-  if (!saveBtn) return null;
-
-  // Walk upward to find the container that also holds the "Edit transition" label.
-  let cur: HTMLElement | null = saveBtn.parentElement;
-  for (let depth = 0; depth < 8 && cur; depth += 1) {
-    const txt = cur.textContent || '';
-    if (txt.includes('Edit transition') && (txt.includes('Presets') || txt.includes('BPM'))) {
-      return { panel: cur, saveBtn };
+  for (const saveBtn of buttons) {
+    if (saveBtn.textContent?.trim() !== 'Save') continue;
+    // Ignore unrelated Save buttons, even when another dialog is open.
+    let cur: HTMLElement | null = saveBtn.parentElement;
+    for (let depth = 0; depth < 8 && cur && cur !== document.body; depth += 1) {
+      const txt = cur.textContent || '';
+      if (txt.includes('Edit transition') && (txt.includes('Presets') || txt.includes('BPM'))) {
+        return { panel: cur, saveBtn };
+      }
+      cur = cur.parentElement;
     }
-    cur = cur.parentElement;
   }
   return null;
 }
@@ -329,7 +330,8 @@ function findWaveformRect(
 }
 
 /** Extract Track A/B metadata, active preset, bars, details, and capture rect from Edit transition. */
-export function scrapeTransitionContext(panel: HTMLElement, layout: 'story' | 'landscape') {
+/** Read just the editor rows. The normal queue may describe a completely different pair. */
+export function readTransitionRows(panel: HTMLElement) {
   const trackRows: Array<{
     title: string;
     artist: string;
@@ -353,6 +355,11 @@ export function scrapeTransitionContext(panel: HTMLElement, layout: 'story' | 'l
     if (trackRows.length >= 2) break;
   }
 
+  return trackRows;
+}
+
+export function scrapeTransitionContext(panel: HTMLElement, layout: 'story' | 'landscape') {
+  const trackRows = readTransitionRows(panel);
   // Fallback to Spicetify Player / Queue if DOM scraping found fewer than 2 tracks.
   if (trackRows.length < 2) {
     try {
@@ -609,7 +616,7 @@ function titlesMatchLoosely(a: string, b: string): boolean {
   return na === nb || na.includes(nb) || nb.includes(na);
 }
 
-/** Return false on non-Windows browsers so macOS/Linux skip attaching a full-body observer. */
+/** The optional recording helper is Windows-only. Ribbons uses Spotify's preview API. */
 export function isRecorderPlatformSupported(nav: any = (globalThis as any).navigator): boolean {
   if (!nav || typeof nav !== 'object') return true;
   const raw = String(nav.userAgentData?.platform || nav.platform || nav.userAgent || '').trim();
@@ -618,9 +625,12 @@ export function isRecorderPlatformSupported(nav: any = (globalThis as any).navig
 }
 
 export function initTransitionRecorder(): () => void {
-  if (!isRecorderPlatformSupported()) {
+  const canRecord = isRecorderPlatformSupported();
+  const mix = (globalThis as any).Spicetify?.Platform?.PlaylistMixingAPI;
+  if (!canRecord && (!mix?.getTransitionPreviewProgress || !mix?.subscribeToPreviewState)) {
     return () => {};
   }
+  let ribbons: ReturnType<typeof mountRibbons> | undefined;
 
   let state: 'idle' | 'recording' | 'saving' = 'idle';
   let startedAt = 0;
@@ -742,6 +752,7 @@ export function initTransitionRecorder(): () => void {
       if (state === 'saving') return;
 
       if (state === 'idle') {
+        ribbons?.close();
         const chosen: 'story' | 'landscape' =
           CONFIG.recordLayout === 'landscape' ? 'landscape' : 'story';
         const payload = scrapeTransitionContext(panel, chosen);
@@ -813,6 +824,11 @@ export function initTransitionRecorder(): () => void {
 
   const scan = () => {
     if (disposed) return;
+    if (ribbons && !ribbons.button.isConnected) {
+      ribbons.dispose();
+      ribbons = undefined;
+    }
+    if (ribbons && (!canRecord || activeControls?.isConnected)) return;
     const found = findEditTransitionHeader(document);
     if (!found) {
       if (state === 'recording' && activeControls && activePanel) {
@@ -823,6 +839,16 @@ export function initTransitionRecorder(): () => void {
       return;
     }
     const { panel, saveBtn } = found;
+    // The visual preview only needs Spotify. It also works without the recording helper.
+    if (!ribbons) {
+      ribbons = mountRibbons(
+        panel,
+        saveBtn,
+        () => readTransitionRows(panel),
+        () => state === 'idle',
+      );
+    }
+    if (!canRecord) return;
     if (panel.querySelector(`.${CONTROLS_CLASS}`)) return;
 
     if (capabilityState !== 'available') {
@@ -883,7 +909,9 @@ export function initTransitionRecorder(): () => void {
       const rec = records[i];
       if (
         rec.target instanceof Element &&
-        rec.target.closest('.crate-rec, .crate-drawer, .crate-popover, .crate-dl-pill, .crate-np')
+        rec.target.closest(
+          '.crate-rec, .crate-ribbons, .crate-drawer, .crate-popover, .crate-dl-pill, .crate-np',
+        )
       ) {
         continue;
       }
@@ -912,6 +940,7 @@ export function initTransitionRecorder(): () => void {
       void stopTransitionRecord({ start_ms: trackAMs, end_ms: trackBMs }).catch(() => {});
     }
     observer.disconnect();
+    ribbons?.dispose();
     activeControls?.remove();
     activeControls = null;
     activePanel = null;

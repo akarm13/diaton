@@ -1,5 +1,20 @@
 # Changelog
 
+## v2.6.0
+
+### Ribbons in Spotify Mix
+
+Open a transition in a mixed playlist and choose **Ribbons** beside the editor controls.
+Play the transition to see a live vertical preview. On a beatmatched grid, the ribbons count
+down four beats and part as the incoming title takes over. Free fades skip the countdown.
+
+- The cue starts halfway through the overlap. Use **Mark** during playback or move the cue
+  with **−** and **+**. The reset arrow restores the midpoint.
+- Adjust **Delay** to compensate for your display or audio output. Positive values move the
+  animation later. Only this timing preference is saved.
+- Ribbons follows Spotify's preview without changing the saved mix or recording audio.
+  It works independently of the optional recording helper.
+
 ## v2.5.0
 
 ### Hear mix with Spotify Mix
