@@ -1,8 +1,8 @@
 # Diaton
 
 **Key and BPM for people who mix.** Diaton is a Spicetify extension that puts every track's key and
-tempo in your Spotify track lists, explains what each key mixes with, and helps you build a set out
-of the playlist you are looking at.
+tempo in your Spotify track lists. Right-click a song to find compatible transitions with
+[Transition Radio](#transition-radio), or plan a full set from a playlist.
 
 ![Diaton's key popover open on a playlist](img/popover.png)
 

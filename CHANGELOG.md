@@ -1,14 +1,21 @@
 # Changelog
 
-## Unreleased
+## v2.4.0
 
-- Added **Find transitions** to the single-track context menu. Transition Radio compares the song with Now Playing, suggests matches in either direction and offers a bridge when a direct transition clashes.
+### Transition Radio
+
+Right-click a song and choose **Find transitions** to see how it fits with Now Playing. Choose **Into this song** or **After this song** to rank tracks in either direction. If the two songs clash, Diaton can suggest a bridge.
+
+Under **Find in**, choose **Spotify Song Radio** to search the selected song’s station. You can also use the current list, your analyzed tracks, Liked Songs or a playlist. **Explore** follows a suggestion and **Back** returns to the previous song. Browsing leaves playback and your queue alone.
+
+### Fixes and performance
+
 - Fixed Set Builder ranking, filters, swaps and preview direction. Insertions and replacements check both neighbors. Follow Now Playing ignores stale lookups, and manual playback changes cancel pending transition cuts.
 - Kept manual key and BPM corrections when clearing the cache. Protected pending drafts, planner exclusions and locked positions. Playlist Undo checks for later edits, including changes to order alone.
 - Bounded the pair score cache, moved large plans into a web worker where supported, and deferred bridge searches until a clash is opened.
 - Fixed inclusive tempo boundaries, key-only filter toggling, off-page track lookups, missing BPM verdicts and caching of incomplete playlists.
 - Fixed duplicate menus when the local extension and Marketplace copy load together. Song Radio understands Spotify’s desktop station response, and cached matches load titles, artists and covers in batches.
-- Fixed Windows helper file writes that could corrupt binary data. Isolated the helper’s test fixtures from installed download tools.
+- Fixed Windows helper file writes that could corrupt binary data. [Update the optional helper](https://github.com/akarm13/diaton/blob/v2.4.0/docs/HELPER.md#updating) to get this fix. Transition Radio works without the helper.
 
 ## v2.3.2
 

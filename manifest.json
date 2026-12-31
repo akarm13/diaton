@@ -1,7 +1,7 @@
 [
   {
     "name": "Diaton",
-    "description": "Key and BPM in every track row, a scale popover, a key and tempo filter, a set builder and planner with creative arcs, reversible playlist reorder, and Rekordbox export, and optional lossless downloads.",
+    "description": "See key and BPM on every track. Right-click a song to find compatible transitions with Transition Radio. Build DJ sets, reorder playlists with undo, and export to Rekordbox.",
     "preview": "img/preview.png",
     "main": "https://raw.githubusercontent.com/akarm13/diaton/dist/diaton.js",
     "readme": "README.md",
