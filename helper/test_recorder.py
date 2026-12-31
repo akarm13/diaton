@@ -151,7 +151,8 @@ class TestRecorderHelpers(unittest.TestCase):
         from PIL import Image, ImageDraw
         import story_design
 
-        img = Image.new("RGBA", (400, 120), (0, 0, 0, 0))
+        # The fallback font on Linux makes this label wider than a 400px crop.
+        img = Image.new("RGBA", (recorder.STORY_W, 120), (0, 0, 0, 0))
         draw = ImageDraw.Draw(img)
         font = story_design.load_font(28, bold=True)
         cy = 60
@@ -169,6 +170,8 @@ class TestRecorderHelpers(unittest.TestCase):
             dot_gap=12,
             pad_x=24,
         )
+        self.assertLess(box[2], img.width)
+        self.assertLess(box[3], img.height)
         green_ys = [
             y
             for y in range(box[1], box[3])
