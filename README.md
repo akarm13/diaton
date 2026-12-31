@@ -197,6 +197,12 @@ writes the minified IIFE bundle to `dist/diaton.js` (not committed); `npm run in
 copies it straight into your Spicetify `Extensions/` folder. CI runs the tests, the typecheck, the
 build, the formatting check, and the Python `helper/` unit tests.
 
+**Marketplace releases.** The [release workflow](.github/workflows/release.yml) publishes
+`diaton.js` to the `dist` branch on a version tag. Once GitHub serves the new bundle, the
+`refresh-marketplace` job purges that file from jsDelivr and checks both Marketplace mirrors
+against the published SHA-256. If a mirror stays stale, use **Re-run failed jobs** in GitHub
+Actions to retry the refresh without publishing another release.
+
 **Screenshots** are rendered from Diaton's real components, not mocked up. `showcase/` feeds invented
 tracks through the shipping cell, popover, set builder and player code, and `npm run assets` has
 headless Chrome capture each scene. Set `CHROME=/path/to/chrome` if Chrome is not in the usual place.

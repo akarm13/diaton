@@ -11,6 +11,8 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-latest
+    outputs:
+      bundle_sha256: ${{ steps.marketplace.outputs.sha256 }}
     steps:
       - uses: actions/checkout@v6
 
@@ -65,6 +67,7 @@ jobs:
       # a release asset is served as a download and will not execute. The `dist` branch holds only
       # the latest released bundle; it is rewritten on every release, so its history means nothing.
       - name: Publish the bundle for the Marketplace
+        id: marketplace
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -78,3 +81,23 @@ jobs:
           git add diaton.js
           git commit -q -m "Diaton $GITHUB_REF_NAME"
           git push -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" dist
+          echo "sha256=$(sha256sum diaton.js | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+  # A failed refresh can be retried without recreating the release or pushing dist again.
+  refresh-marketplace:
+    needs: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Purge jsDelivr and verify both Marketplace mirrors
+        env:
+          BUNDLE_SHA256: ${{ needs.release.outputs.bundle_sha256 }}
+        run: node scripts/refresh-marketplace.mjs
