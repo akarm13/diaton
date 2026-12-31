@@ -7,7 +7,13 @@ import {
   matchRekordboxTracks,
 } from '../spotify/bridge.ts';
 import { extractCoverUrl, fetchTrackDetails, withTrackInfo } from '../spotify/contextTracks.ts';
-import { parseTrackId } from '../spotify/uri.ts';
+import {
+  isNativePreview,
+  MixUnavailable,
+  runMixPreview,
+  type MixPhase,
+} from '../spotify/mixPreview.ts';
+import { isTrackUri, parseTrackId } from '../spotify/uri.ts';
 import { getRowTrackMeta } from '../tracklist/rows.ts';
 import { el } from '../utils/dom.ts';
 import { toCandidate } from './sequencer.ts';
@@ -24,13 +30,10 @@ export function notify(message, isError: any = false) {
 }
 
 const DROP_PREVIEW_RATIO = 0.35;
-const OUTRO_PREVIEW_RATIO = 0.78;
 const DROP_MIN_DURATION_MS = 60_000;
 const DROP_SEEK_MIN_MS = 30_000;
 const DROP_SEEK_MAX_MS = 150_000;
 const DROP_SEEK_TIMEOUT_MS = 2500;
-const DEFAULT_TRANSITION_LEAD_MS = 8_000;
-const DEFAULT_TRANSITION_HOLD_MS = 12_000;
 const PREVIEW_GUARD_TTL_MS = 15_000;
 
 let cancelPendingSeek: (() => void) | null = null;
@@ -38,7 +41,7 @@ const recentPreviewUris = new Map<string, number>();
 
 export interface TransitionPreviewState {
   active: boolean;
-  phase: 'idle' | 'outro' | 'drop';
+  phase: 'idle' | MixPhase;
   fromUri: string | null;
   toUri: string | null;
 }
@@ -49,7 +52,8 @@ let transitionState: TransitionPreviewState = {
   fromUri: null,
   toUri: null,
 };
-let cancelActiveTransition: (() => void) | null = null;
+let activeMix: AbortController | null = null;
+let pendingMix: Promise<void> | null = null;
 const transitionListeners = new Set<(state: TransitionPreviewState) => void>();
 
 function emitTransitionState(next: TransitionPreviewState) {
@@ -74,13 +78,30 @@ export function subscribeTransitionPreview(
   };
 }
 
+export function transitionPreviewLabel({ phase }: TransitionPreviewState): string {
+  switch (phase) {
+    case 'loading':
+      return 'Preparing Spotify Mix…';
+    case 'beatmatched':
+      return 'Spotify Mix · Beatmatched';
+    case 'crossfade':
+      return 'Spotify Mix · Crossfade only';
+    case 'returning':
+      return 'Returning to your music…';
+    case 'idle':
+      return '';
+  }
+}
+
+function resetTransition() {
+  activeMix = null;
+  emitTransitionState({ active: false, phase: 'idle', fromUri: null, toUri: null });
+}
+
 export function cancelTransitionPreview() {
-  if (cancelActiveTransition) {
-    const stop = cancelActiveTransition;
-    cancelActiveTransition = null;
-    stop();
-  } else if (transitionState.active) {
-    emitTransitionState({ active: false, phase: 'idle', fromUri: null, toUri: null });
+  if (activeMix) {
+    activeMix.abort();
+    resetTransition();
   }
   cancelPendingPreviewSeek();
 }
@@ -99,6 +120,8 @@ export function markPreviewPlaybackUri(uri: string, ttlMs = PREVIEW_GUARD_TTL_MS
 }
 
 export function isPreviewPlaybackUri(uri: string): boolean {
+  const item = (globalThis as any).Spicetify?.Player?.data?.item;
+  if (item?.uri === uri && isNativePreview(item)) return true;
   if (!uri) return false;
   const exp = recentPreviewUris.get(uri);
   if (exp == null) return false;
@@ -137,26 +160,6 @@ export function computeDropPreviewSeek(
     return Math.min(ceiling, Math.min(DROP_SEEK_MAX_MS, Math.max(DROP_SEEK_MIN_MS, raw)));
   }
   return ratio;
-}
-
-/**
- * Target seek position for outgoing track outro auditioning (`Hear mix` Phase 1):
- * - Aims ~80% into the track while leaving at least `leadMs + 6s` of runway before track end.
- * - Falls back to `OUTRO_PREVIEW_RATIO` (`0.78`) when track duration is unknown.
- */
-export function computeOutroPreviewSeek(
-  durationMs?: number | null,
-  leadMs = DEFAULT_TRANSITION_LEAD_MS,
-): number | null {
-  if (typeof durationMs === 'number' && Number.isFinite(durationMs) && durationMs > 0) {
-    const safeLead = Math.max(2_000, leadMs);
-    if (durationMs <= safeLead + 4_000) return 0;
-    const maxStart = Math.max(0, durationMs - safeLead - 6_000);
-    const raw = Math.round(durationMs * 0.8);
-    const minStart = Math.min(maxStart, 20_000);
-    return Math.max(minStart, Math.min(maxStart, raw));
-  }
-  return OUTRO_PREVIEW_RATIO;
 }
 
 function scheduleTargetSeek(
@@ -283,132 +286,79 @@ export function previewTrack(
   }: { atDrop?: boolean; durationMs?: number | null } = {},
 ) {
   cancelTransitionPreview();
-  markPreviewPlaybackUri(uri);
-  try {
-    return playUriWithSeek(uri, atDrop ? (dur) => computeDropPreviewSeek(dur) : null, durationMs);
-  } catch (error: any) {
-    notify(`Could not preview: ${error?.message || String(error)}`, true);
-  }
-  return false;
+  const play = () => {
+    markPreviewPlaybackUri(uri);
+    try {
+      return playUriWithSeek(uri, atDrop ? (dur) => computeDropPreviewSeek(dur) : null, durationMs);
+    } catch (error: any) {
+      notify(`Could not preview: ${error?.message || String(error)}`, true);
+      return false;
+    }
+  };
+  if (!pendingMix) return play();
+  // Let native playback return first. Another click or drawer close cancels the queued preview.
+  const cancel = () => {
+    cancelPendingSeek = null;
+  };
+  cancelPendingSeek = cancel;
+  void pendingMix.then(() => {
+    if (cancelPendingSeek === cancel) play();
+  });
+  return true;
 }
 
-/**
- * Audition a 2-track DJ transition seam (`Hear mix`):
- * 1. Plays the outgoing anchor track from its outro (~80%) for `leadMs` (~8 seconds).
- * 2. Automatically cuts into the incoming candidate's drop (~35%).
- * Clicking `Hear mix` on the same pair while active stops the pending transition cleanly.
- */
+/** Audition a pair with Spotify's own Mix engine, keeping the listening queue intact. */
 export function previewTransition(
-  fromTrack: string | { uri: string; duration_ms?: number | null },
-  toTrack: string | { uri: string; duration_ms?: number | null },
-  {
-    leadMs = DEFAULT_TRANSITION_LEAD_MS,
-    holdMs = DEFAULT_TRANSITION_HOLD_MS,
-    signal,
-  }: { leadMs?: number; holdMs?: number; signal?: AbortSignal } = {},
+  fromTrack: string | { uri: string },
+  toTrack: string | { uri: string },
+  { signal }: { signal?: AbortSignal } = {},
 ): boolean {
   const fromUri = typeof fromTrack === 'string' ? fromTrack : fromTrack?.uri;
   const toUri = typeof toTrack === 'string' ? toTrack : toTrack?.uri;
-  const fromDur = typeof fromTrack === 'object' ? (fromTrack?.duration_ms ?? null) : null;
-  const toDur = typeof toTrack === 'object' ? (toTrack?.duration_ms ?? null) : null;
-  if (!fromUri || !toUri || signal?.aborted) return false;
-
-  if (
-    transitionState.active &&
-    transitionState.fromUri === fromUri &&
-    transitionState.toUri === toUri
-  ) {
-    cancelTransitionPreview();
+  if (signal?.aborted) return false;
+  if (!isTrackUri(fromUri) || !isTrackUri(toUri) || fromUri === toUri) {
+    notify('Choose two different Spotify tracks to hear a mix.', true);
     return false;
   }
 
+  const samePair = transitionState.fromUri === fromUri && transitionState.toUri === toUri;
   cancelTransitionPreview();
-  const safeLead = Math.max(25, leadMs);
-  const safeHold = Math.max(25, holdMs);
-  markPreviewPlaybackUri(fromUri, safeLead + PREVIEW_GUARD_TTL_MS);
-  const player = Spicetify.Player;
-  let expectedUri = fromUri;
-  let cutTimer: ReturnType<typeof setTimeout> | null = null;
-  let endTimer: ReturnType<typeof setTimeout> | null = null;
-  let stopped = false;
+  if (samePair) return false;
 
-  const cleanup = () => {
-    if (stopped) return;
-    stopped = true;
-    if (cutTimer) clearTimeout(cutTimer);
-    if (endTimer) clearTimeout(endTimer);
-    signal?.removeEventListener?.('abort', cleanup);
-    player?.removeEventListener?.('songchange', checkPlayback);
-    cancelPendingPreviewSeek();
-    if (cancelActiveTransition === cleanup) cancelActiveTransition = null;
-    emitTransitionState({ active: false, phase: 'idle', fromUri: null, toUri: null });
+  const controller = new AbortController();
+  activeMix = controller;
+  const cancel = () => {
+    if (activeMix === controller) cancelTransitionPreview();
   };
-
-  const checkPlayback = () => {
-    if (player?.data?.item?.uri !== expectedUri) cleanup();
+  signal?.addEventListener('abort', cancel, { once: true });
+  const update = (phase: MixPhase) => {
+    if (activeMix === controller) emitTransitionState({ active: true, phase, fromUri, toUri });
   };
-  const onRejected = (err: any) => {
-    if (stopped) return;
-    cleanup();
-    notify(`Could not preview mix: ${err?.message || String(err)}`, true);
-  };
-  cancelActiveTransition = cleanup;
-  signal?.addEventListener?.('abort', cleanup, { once: true });
-
-  try {
-    const started = playUriWithSeek(
-      fromUri,
-      (dur) => computeOutroPreviewSeek(dur, safeLead),
-      fromDur,
-      onRejected,
-    );
-    if (!started) {
-      cleanup();
-      return false;
-    }
-    player?.addEventListener?.('songchange', checkPlayback);
-    emitTransitionState({ active: true, phase: 'outro', fromUri, toUri });
-
-    cutTimer = setTimeout(() => {
-      if (stopped) return;
-      cutTimer = null;
-      // A manual skip or pause wins, including clients that missed the songchange event.
-      if (player?.data?.item?.uri !== fromUri || player?.isPlaying?.() === false) {
-        cleanup();
-        return;
-      }
-      expectedUri = toUri;
-      markPreviewPlaybackUri(toUri, safeHold + PREVIEW_GUARD_TTL_MS);
-      try {
-        if (
-          !playUriWithSeek(toUri, (dur) => computeDropPreviewSeek(dur), toDur, onRejected) ||
-          stopped
-        ) {
-          cleanup();
-          return;
-        }
-      } catch (err: any) {
-        notify(`Could not preview incoming track: ${err?.message || String(err)}`, true);
-        cleanup();
-        return;
-      }
-      emitTransitionState({ active: true, phase: 'drop', fromUri, toUri });
-      endTimer = setTimeout(() => {
-        cleanup();
-      }, safeHold);
-    }, safeLead);
-
-    return true;
-  } catch (error: any) {
-    cleanup();
-    notify(`Could not preview mix: ${error?.message || String(error)}`, true);
-    return false;
-  }
+  // An old preview must finish native cleanup before a new one captures its starting point.
+  const start = () => runMixPreview(fromUri, toUri, controller.signal, update);
+  const task = (pendingMix ? pendingMix.then(start) : start())
+    .catch((error) => {
+      if (controller.signal.aborted) return;
+      notify(
+        error instanceof MixUnavailable
+          ? error.message
+          : 'Spotify couldn’t preview this mix. Try playing on this computer.',
+        true,
+      );
+    })
+    .finally(() => {
+      signal?.removeEventListener('abort', cancel);
+      if (pendingMix === task) pendingMix = null;
+      if (activeMix === controller) resetTransition();
+    });
+  pendingMix = task;
+  update('loading');
+  return true;
 }
 
 /** Skip backward or forward in the currently auditioned track (`deltaMs`, e.g. `-15000` or `+30000`). */
 export function nudgePreview(deltaMs: number): boolean {
-  if (!Number.isFinite(deltaMs) || deltaMs === 0) return false;
+  if (pendingMix || !Number.isFinite(deltaMs) || deltaMs === 0) return false;
   const player = (globalThis as any).Spicetify?.Player;
   if (!player) return false;
   try {

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Window } from 'happy-dom';
+import { mockMix } from './mockMix.ts';
 import { describeTransition, rankTransitions } from '../src/transition/recommendations.ts';
 import { setNegativeMiss, clearNegativeMiss, trackDb } from '../src/data/trackCache.ts';
 import { clearContextCache, loadSongRadioTracks } from '../src/spotify/contextTracks.ts';
@@ -150,6 +151,7 @@ test('right click, bridge, source changes, preview, exploration and disposal in 
   );
   const queue: string[] = [];
   const plays: string[] = [];
+  const mix = mockMix();
   const listeners = new Set<() => void>();
   let menu,
     playing = 'playing',
@@ -175,6 +177,7 @@ test('right click, bridge, source changes, preview, exploration and disposal in 
     },
     Platform: {
       History: { location: { pathname: '/playlist/start' } },
+      PlaylistMixingAPI: mix.api,
       PlayerAPI: { addToQueue: async (rows) => queue.push(...rows.map((r) => r.uri)) },
       PlaylistAPI: {
         getContents: async () => {
@@ -251,11 +254,20 @@ test('right click, bridge, source changes, preview, exploration and disposal in 
   await source('current');
   await click('.crate-radio__result', 'Hear mix');
   assert.equal(getTransitionPreviewState().toUri, uri('target'));
-  assert.equal(plays[0], uri('alternate'));
+  assert.equal(mix.events[0].a, uri('alternate'));
+  assert.equal(mix.events[0].b, uri('target'));
+  assert.match(get('.crate-radio__result').textContent!, /Beatmatched/);
+  assert.deepEqual(plays, []);
   await click('.crate-radio__directions', 'After this song');
+  assert.equal(mix.events[1], 'cleanup');
   await click('.crate-radio__result', 'Hear mix');
   assert.equal(getTransitionPreviewState().fromUri, uri('target'));
+  assert.equal(mix.events[2].a, uri('target'));
+  assert.equal(mix.events[2].b, uri('alternate'));
   await click('.crate-radio__result', 'Explore →');
+  assert.equal(mix.events[3], 'cleanup');
+  assert.equal(mix.listeners.size, 0);
+  assert.deepEqual(queue, [uri('bridge'), uri('target')]);
   assert.equal(getTransitionPreviewState().active, false);
   assert.match(get('.crate-radio__pair').textContent!, /alternate/);
   await click('.crate-radio', '← Back');

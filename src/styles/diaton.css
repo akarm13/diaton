@@ -1445,6 +1445,11 @@ generic-modal .crate-settings-body {
 .crate-radio__actions .crate-btn {
   padding: 0 var(--crate-s3);
 }
+.crate-radio__actions .crate-audition__mix-status {
+  order: 1;
+  flex-basis: 100%;
+  margin-inline-start: 0;
+}
 .crate-radio__bridge {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Window } from 'happy-dom';
+import { mockMix } from './mockMix.ts';
 
 const win = new Window({ url: 'https://xpui.app.spotify.com/' });
 Object.assign(globalThis, {
@@ -32,11 +33,9 @@ const { toCandidate } = await import('../src/setbuilder/sequencer.ts');
 const {
   cancelTransitionPreview,
   clearPreviewPlaybackGuards,
-  computeOutroPreviewSeek,
   createBuilderQueue,
   getTransitionPreviewState,
   previewTrack,
-  previewTransition,
 } = await import('../src/setbuilder/spotifyActions.ts');
 const { clearContextCache } = await import('../src/spotify/contextTracks.ts');
 const { clearBuilderSourceState, createBuilderSession, openSetBuilder } =
@@ -272,16 +271,14 @@ test('only queued additions are replaced, and ambiguous queue entries stay untou
   assert.deepEqual(live, [{ uri: 'mine' }, { uri: 'b' }]);
 });
 
-test('a cancelled preview cannot seek or cut after its original playback promise settles', async (t) => {
+test('a cancelled single-track preview cannot seek after its original playback promise settles', async (t) => {
   const old = globalThis.Spicetify;
   const listeners = new Set<() => void>();
   let finish;
   const seeks: number[] = [];
-  const controller = new AbortController();
-  const item = { uri: 'out' };
   globalThis.Spicetify = {
     Player: {
-      data: { item },
+      data: { item: { uri: 'spotify:track:out' } },
       getDuration: () => 240000,
       seek: (v) => seeks.push(v),
       playUri: () => new Promise((resolve) => (finish = resolve)),
@@ -294,95 +291,13 @@ test('a cancelled preview cannot seek or cut after its original playback promise
     clearPreviewPlaybackGuards();
     globalThis.Spicetify = old;
   });
-  previewTransition('out', 'in', { leadMs: 25, signal: controller.signal });
+  previewTrack('spotify:track:out', { atDrop: true });
   assert.ok(listeners.size > 0);
-  controller.abort();
+  cancelTransitionPreview();
   finish();
   await Promise.resolve();
   assert.equal(listeners.size, 0);
   assert.deepEqual(seeks, []);
-  assert.equal(getTransitionPreviewState().active, false);
-});
-
-test('manual playback wins during the preview lead, even if no songchange arrives', async (t) => {
-  const old = globalThis.Spicetify;
-  t.after(() => {
-    cancelTransitionPreview();
-    clearPreviewPlaybackGuards();
-    globalThis.Spicetify = old;
-  });
-  const item = { uri: '' };
-  globalThis.Spicetify = {
-    Player: {
-      data: { item },
-      playUri(uri) {
-        item.uri = uri;
-      },
-    },
-  };
-  previewTransition('out', 'in', { leadMs: 25 });
-  item.uri = 'mine';
-  await new Promise((resolve) => setTimeout(resolve, 50));
-  assert.equal(item.uri, 'mine');
-  assert.equal(getTransitionPreviewState().active, false);
-});
-
-test('previewTransition (Hear mix) plays outgoing outro (~80%), auto-cuts to incoming drop (~35%), and cancels cleanly', async (t) => {
-  const prevSpicetify = (globalThis as any).Spicetify;
-  t.after(() => {
-    cancelTransitionPreview();
-    clearPreviewPlaybackGuards();
-    (globalThis as any).Spicetify = prevSpicetify;
-  });
-
-  // 4-min track (240s) with 8s lead seeks to ~192s (3:12), clamped safely before end.
-  assert.equal(computeOutroPreviewSeek(240_000, 8_000), 192_000);
-  assert.equal(computeOutroPreviewSeek(null), 0.78);
-
-  const events: string[] = [];
-  const songListeners = new Set<() => void>();
-  let activeUri = '';
-
-  (globalThis as any).Spicetify = {
-    LocalStorage: { get: () => null, set: () => {} },
-    Player: {
-      get data() {
-        return { item: { uri: activeUri, duration: { milliseconds: 240_000 } } };
-      },
-      playUri: async (uri: string) => {
-        activeUri = uri;
-        events.push(`play:${uri}`);
-        songListeners.forEach((fn) => fn());
-      },
-      seek: (pos: number) => {
-        events.push(`seek:${activeUri}:${pos}`);
-      },
-      getDuration: () => 240_000,
-      addEventListener: (_type: string, fn: () => void) => songListeners.add(fn),
-      removeEventListener: (_type: string, fn: () => void) => songListeners.delete(fn),
-    },
-  };
-
-  const from = { uri: 'spotify:track:outroA', duration_ms: 240_000 };
-  const to = { uri: 'spotify:track:dropB', duration_ms: 300_000 };
-
-  const started = previewTransition(from, to, { leadMs: 45, holdMs: 60 });
-  assert.equal(started, true);
-  assert.equal(getTransitionPreviewState().active, true);
-  assert.equal(getTransitionPreviewState().phase, 'outro');
-
-  // Wait for Phase 1 seek + Phase 2 automatic cut to incoming drop (35% of 300_000 = 105_000 ms).
-  await new Promise((r) => setTimeout(r, 75));
-  assert.equal(getTransitionPreviewState().phase, 'drop');
-  assert.deepEqual(events, [
-    'play:spotify:track:outroA',
-    'seek:spotify:track:outroA:192000',
-    'play:spotify:track:dropB',
-    'seek:spotify:track:dropB:105000',
-  ]);
-
-  // Clicking Hear mix again on the active pair stops the transition state immediately.
-  assert.equal(previewTransition(from, to, { leadMs: 45, holdMs: 60 }), false);
   assert.equal(getTransitionPreviewState().active, false);
 });
 
@@ -477,6 +392,8 @@ test('builder.tsx UI: multi-playlist crate pool persists across drawer closes, F
 
   const songListeners = new Set<() => void>();
   let livePlayingUri = 'spotify:track:m1';
+  let previewItem = false;
+  const mix = mockMix();
 
   const listItems = [
     {
@@ -533,7 +450,12 @@ test('builder.tsx UI: multi-playlist crate pool persists across drawer closes, F
     Player: {
       get data() {
         return {
-          item: { uri: livePlayingUri, name: 'Live Track', artists: [{ name: 'Live DJ' }] },
+          item: {
+            uri: livePlayingUri,
+            name: 'Live Track',
+            artists: [{ name: 'Live DJ' }],
+            metadata: { is_transition_preview: String(previewItem) },
+          },
         };
       },
       playUri: async (uri: string) => {
@@ -547,6 +469,7 @@ test('builder.tsx UI: multi-playlist crate pool persists across drawer closes, F
     },
     Platform: {
       History: { location: { pathname: '/playlist/pl-main' } },
+      PlaylistMixingAPI: mix.api,
       PlayerAPI: { addToQueue: async () => {} },
       RootlistAPI: {
         getContents: async () => ({
@@ -695,6 +618,23 @@ test('builder.tsx UI: multi-playlist crate pool persists across drawer closes, F
     byKey('follow-now-playing')!.click();
   });
   assert.equal(byKey('follow-now-playing')!.getAttribute('aria-pressed'), 'true');
+
+  await act(async () => byKey('mix:spotify:track:m2')!.click());
+  assert.equal(mix.events[0].a, 'spotify:track:m1');
+  assert.equal(mix.events[0].b, 'spotify:track:m2');
+  assert.match(document.querySelector('.crate-audition__mix-status')!.textContent!, /Beatmatched/);
+  await act(async () => {
+    livePlayingUri = 'spotify:track:m2';
+    previewItem = true;
+    songListeners.forEach((fn) => fn());
+  });
+  assert.deepEqual(trailUris(), ['spotify:track:m1'], 'native preview must not change the anchor');
+  await act(async () => {
+    previewItem = false;
+    livePlayingUri = 'spotify:track:m1';
+    byKey('mix:stop')!.click();
+  });
+  assert.equal(mix.events[1], 'cleanup');
 
   // Auditioning c2 via previewTrack must NOT hijack the builder anchor to c2!
   await act(async () => {

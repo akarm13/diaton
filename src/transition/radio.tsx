@@ -13,6 +13,7 @@ import {
   previewTransition,
   queueTracks,
   subscribeTransitionPreview,
+  transitionPreviewLabel,
 } from '../setbuilder/spotifyActions.ts';
 import { getReact } from '../ui/settings/controls.tsx';
 import { describeTransition, rankTransitions, type Direction } from './recommendations.ts';
@@ -38,6 +39,7 @@ function usePlayingUri() {
     const player = Spicetify.Player;
     const changed = () => {
       const current = playingTrackUri();
+      if (!current && getTransitionPreviewState().active) return;
       if (!current || !isPreviewPlaybackUri(current)) setUri(current);
     };
     player?.addEventListener?.('songchange', changed);
@@ -268,16 +270,29 @@ function RadioApp({ uri, drawer }: { uri: string; drawer: Drawer }) {
     const active = preview.active && preview.fromUri === from.uri && preview.toUri === to.uri;
     const pair = trackTitle(from) + ' → ' + trackTitle(to);
     return (
-      <button
-        type="button"
-        aria-pressed={active}
-        className={small + ' crate-btn--toggle'}
-        aria-label={(active ? 'Cancel preview' : label) + ' · ' + pair}
-        title={pair}
-        onClick={() => previewTransition(from, to, { signal: drawer.signal })}
-      >
-        {active ? 'Cancel preview' : label}
-      </button>
+      <>
+        <button
+          type="button"
+          aria-pressed={active}
+          className={small + ' crate-btn--toggle'}
+          aria-label={(active ? 'Cancel preview' : label) + ' · ' + pair}
+          title={
+            pair +
+            ' · ' +
+            (active
+              ? 'Return to your music'
+              : 'Preview with Spotify Mix, then return to your music')
+          }
+          onClick={() => previewTransition(from, to, { signal: drawer.signal })}
+        >
+          {active ? 'Cancel preview' : label}
+        </button>
+        {active && (
+          <span className="crate-audition__mix-status" role="status">
+            {transitionPreviewLabel(preview)}
+          </span>
+        )}
+      </>
     );
   };
 

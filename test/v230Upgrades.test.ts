@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Window } from 'happy-dom';
+import { mockMix } from './mockMix.ts';
 
 const bootWin = new Window({ url: 'https://xpui.app.spotify.com/' });
 const prevBootWin = globalThis.window;
@@ -160,6 +161,7 @@ test('live download progress renders determinate progress bar, MB readout, batch
 test('Set Builder and Set Planner render 36x36 cover art, On disk badges, Download missing, Smart rank gating, and Hear mix seams', async (t) => {
   const downloadedCalls: string[][] = [];
   const playedUris: string[] = [];
+  const mix = mockMix();
 
   const playlistItems = [
     {
@@ -195,6 +197,7 @@ test('Set Builder and Set Planner render 36x36 cover art, On disk badges, Downlo
     },
     Platform: {
       History: { location: { pathname: '/playlist/pl-v230' } },
+      PlaylistMixingAPI: mix.api,
       PlayerAPI: { addToQueue: async () => {} },
       PlaylistAPI: {
         getContents: async () => ({
@@ -337,5 +340,13 @@ test('Set Builder and Set Planner render 36x36 cover art, On disk badges, Downlo
     seamMixBtn.click();
   });
   assert.equal(getTransitionPreviewState().active, true);
-  assert.equal(playedUris.length, 1);
+  assert.equal(getTransitionPreviewState().phase, 'beatmatched');
+  assert.deepEqual(playedUris, []);
+  const order = Array.from(
+    document.querySelectorAll<HTMLElement>('[data-crate-focus^="row:"]'),
+  ).map((row) => row.dataset.crateFocus!.slice(4));
+  assert.deepEqual([mix.events[0].a, mix.events[0].b], order);
+  await act(async () => closeDrawer());
+  assert.equal(mix.events[1], 'cleanup');
+  assert.equal(mix.listeners.size, 0);
 });

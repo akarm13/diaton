@@ -31,6 +31,7 @@ import { registerDownloadMenu } from './download/menu.ts';
 import { disposeDownloadProgress } from './download/progress.ts';
 import { clearFilter, initKeyFilter } from './tracklist/filter.ts';
 import { registerSetBuilderMenu } from './setbuilder/builder.tsx';
+import { cancelTransitionPreview } from './setbuilder/spotifyActions.ts';
 import { registerTransitionRadioMenu } from './transition/radio.tsx';
 import { registerSetlistMenu } from './setbuilder/setlist.tsx';
 import { initTransitionRecorder } from './transition/recorder.ts';
@@ -387,5 +388,6 @@ async function start() {
   registerDispose(disposeHeaderPopover);
   registerDispose(disposeKeyPopover);
   registerDispose(disposeDownloadProgress);
+  registerDispose(cancelTransitionPreview);
   registerDispose(cancelTrackInfoQueue);
 }

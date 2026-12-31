@@ -55,8 +55,13 @@ meter warning. Opening it leaves playback and the queue alone.
 - **Find in** starts with this list. You can choose all locally analyzed tracks, Liked Songs, a
   playlist or Spotify Song Radio when available. Other playlists and Liked Songs use up to 2,000
   recent tracks each. Song Radio requests the selected song’s station only when you choose it.
-- **Hear mix** plays the outgoing track’s outro and cuts to the incoming track’s estimated drop
-  in Spotify. **Queue** adds one song. **Queue both** adds the bridge followed by the selected song.
+- **Hear mix** previews the two songs with Spotify’s native Mix engine. Diaton prefers a beatmatched
+  crossfade and shows **Crossfade only** when Spotify can overlap the songs without matching beats.
+  When the preview ends, you cancel, or you close the drawer, Spotify returns to your previous
+  position and keeps paused music paused. Choosing a different song takes precedence.
+  The same controls work in Set Builder and Set Planner. If your client or the pair doesn’t
+  support a Mix preview, Diaton tells you and leaves playback alone.
+- **Queue** adds one song. **Queue both** adds the bridge followed by the selected song.
   **Explore** uses a match as the new reference, and **Back** returns to the previous song.
 
 ![Transition Radio comparing Now Playing with the selected track and ranking songs that lead into it](img/transition-radio.png)

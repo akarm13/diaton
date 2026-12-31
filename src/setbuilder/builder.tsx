@@ -74,6 +74,7 @@ import {
   readDomTrackDetails,
   saveAsNewPlaylist,
   subscribeTransitionPreview,
+  transitionPreviewLabel,
   type TransitionPreviewState,
   createBuilderQueue,
   loadMixTracks,
@@ -426,7 +427,7 @@ function SuggestionRow({
               ? 'Stop transition preview'
               : incomingTitle
                 ? `Hear mix from this track into ${incomingTitle}`
-                : 'Hear mix: play anchor outro (~8s) into this track’s drop'
+                : 'Preview this transition with Spotify Mix, then return to your music'
           }
           aria-label={
             isMixActive
@@ -1611,6 +1612,7 @@ function SetBuilderApp({
               type="button"
               className="crate-btn crate-btn--ghost crate-btn--small"
               data-crate-focus="audition:back15"
+              disabled={transitionState.active}
               title="Rewind 15 seconds"
               aria-label="Rewind 15 seconds"
               onClick={() => nudgePreview(-15_000)}
@@ -1622,6 +1624,7 @@ function SetBuilderApp({
               type="button"
               className="crate-btn crate-btn--ghost crate-btn--small"
               data-crate-focus="audition:fwd30"
+              disabled={transitionState.active}
               title="Jump forward 30 seconds"
               aria-label="Jump forward 30 seconds"
               onClick={() => nudgePreview(30_000)}
@@ -1907,11 +1910,7 @@ function SetBuilderApp({
 
             {transitionState.active ? (
               <div className="crate-audition__mix-status" role="status" aria-live="polite">
-                <span>
-                  {transitionState.phase === 'outro'
-                    ? 'Auditioning transition: outgoing outro → incoming drop…'
-                    : 'Auditioning transition: dropped into incoming track'}
-                </span>
+                <span>{transitionPreviewLabel(transitionState)}</span>
                 <button
                   type="button"
                   className="crate-btn crate-btn--ghost crate-btn--small"
